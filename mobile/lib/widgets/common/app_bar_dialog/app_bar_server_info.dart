@@ -55,7 +55,7 @@ class AppBarServerInfo extends HookConsumerWidget {
             divider,
             InkWell(
               onTap: () => unawaited(launchUrl(sourceUrl, mode: LaunchMode.externalApplication)),
-              child: _ServerInfoItem(label: 'Source', text: BuildSource.fromEnvironment.label),
+              child: _ServerInfoItem(label: context.t.source, text: BuildSource.fromEnvironment.label),
             ),
           ],
           divider,
