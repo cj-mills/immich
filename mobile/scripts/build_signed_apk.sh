@@ -47,6 +47,6 @@ flutter build apk --release --target-platform android-arm64 \
   --dart-define="BUILD_SOURCE_TAG=$tag" \
   --dart-define="BUILD_SOURCE_COMMIT=$commit"
 
-output="build/app/outputs/flutter-apk/photo-organizer-$tag.apk"
+output="build/app/outputs/flutter-apk/$tag.apk"
 cp build/app/outputs/flutter-apk/app-release.apk "$output"
 echo "Built $PWD/$output from $repo/commit/$commit"
