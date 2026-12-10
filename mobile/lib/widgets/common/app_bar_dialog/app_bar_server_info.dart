@@ -10,9 +10,11 @@ import 'package:immich_mobile/models/server_info/server_info.model.dart';
 import 'package:immich_mobile/providers/locale_provider.dart';
 import 'package:immich_mobile/providers/server_info.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
+import 'package:immich_mobile/utils/build_source.dart';
 import 'package:immich_mobile/utils/url_helper.dart';
 import 'package:immich_mobile/widgets/common/app_bar_dialog/server_update_notification.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class AppBarServerInfo extends HookConsumerWidget {
   const AppBarServerInfo({super.key});
@@ -49,6 +51,13 @@ class AppBarServerInfo extends HookConsumerWidget {
             label: context.t.server_info_box_app_version,
             text: "${appInfo.value["version"]} build.${appInfo.value["buildNumber"]}",
           ),
+          if (BuildSource.fromEnvironment.url case final sourceUrl?) ...[
+            divider,
+            InkWell(
+              onTap: () => unawaited(launchUrl(sourceUrl, mode: LaunchMode.externalApplication)),
+              child: _ServerInfoItem(label: 'Source', text: BuildSource.fromEnvironment.label),
+            ),
+          ],
           divider,
           _ServerInfoItem(
             label: context.t.server_version,

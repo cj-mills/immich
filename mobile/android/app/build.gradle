@@ -25,6 +25,7 @@ android {
 
   kotlinOptions {
     jvmTarget = '17'
+    freeCompilerArgs += ['-Xskip-metadata-version-check']
   }
 
   sourceSets {
@@ -37,12 +38,12 @@ android {
   }
 
   defaultConfig {
-    applicationId "app.alextran.immich"
+    applicationId "com.christianjmills.photoorganizer"
     minSdk = 26
     targetSdk = flutter.targetSdkVersion
     versionCode flutter.versionCode
     versionName flutter.versionName
-    resValue "string", "app_name", "Immich"
+    resValue "string", "app_name", "Photo Organizer"
     buildConfigField "boolean", "PASSKEYS", "true"
   }
 
@@ -54,7 +55,8 @@ android {
 
       keyAlias keyAliasVal ?: keystoreProperties['keyAlias']
       keyPassword keyPasswordVal ?: keystoreProperties['keyPassword']
-      storeFile file("../key.jks").exists() ? file("../key.jks") : file(keystoreProperties['storeFile'] ?: '../key.jks')
+      def storeFileVal = System.getenv("ANDROID_STORE_FILE")
+      storeFile storeFileVal ? file(storeFileVal) : file("../key.jks").exists() ? file("../key.jks") : file(keystoreProperties['storeFile'] ?: '../key.jks')
       storePassword storePasswordVal ?: keystoreProperties['storePassword']
     }
   }
@@ -66,7 +68,7 @@ android {
     }
 
     release {
-      def hasKeystore = file("../key.jks").exists() && file("../key.jks").length() > 0
+      def hasKeystore = System.getenv("ANDROID_STORE_FILE") || (file("../key.jks").exists() && file("../key.jks").length() > 0)
       signingConfig hasKeystore ? signingConfigs.release : signingConfigs.debug
       proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
 
@@ -87,6 +89,7 @@ flutter {
 
 dependencies {
   implementation libs.okhttp
+  implementation libs.litertlm
   implementation libs.cronet.embedded
   implementation libs.media3.datasource.okhttp
   implementation libs.media3.datasource.cronet
