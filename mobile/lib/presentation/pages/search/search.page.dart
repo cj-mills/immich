@@ -20,7 +20,6 @@ import 'package:immich_mobile/presentation/widgets/search/quick_date_picker.dart
 import 'package:immich_mobile/presentation/widgets/timeline/timeline.widget.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/search/search_input_focus.provider.dart';
-import 'package:immich_mobile/providers/server_info.provider.dart';
 import 'package:immich_mobile/routing/router.dart';
 import 'package:immich_mobile/widgets/common/feature_check.dart';
 import 'package:immich_mobile/widgets/common/search_field.dart';
@@ -41,11 +40,8 @@ class SearchPage extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final serverFeatures = ref.watch(serverInfoProvider.select((v) => v.serverFeatures));
-    // Stays null until the user picks a type, so the default follows the server features once they are loaded
     final selectedTextSearchType = useState<TextSearchType?>(null);
-    final textSearchType =
-        selectedTextSearchType.value ?? (serverFeatures.smartSearch ? TextSearchType.context : TextSearchType.filename);
+    final textSearchType = selectedTextSearchType.value ?? TextSearchType.context;
     final searchHintText = switch (textSearchType) {
       TextSearchType.context => context.t.sunrise_on_the_beach,
       TextSearchType.filename => context.t.file_name_or_extension,
@@ -538,25 +534,22 @@ class SearchPage extends HookConsumerWidget {
                 );
               },
               menuChildren: [
-                FeatureCheck(
-                  feature: (features) => features.smartSearch,
-                  child: MenuItemButton(
-                    child: ListTile(
-                      leading: const Icon(Icons.image_search_rounded),
-                      title: Text(
-                        context.t.search_by_context,
-                        style: context.textTheme.bodyLarge?.copyWith(
-                          fontWeight: FontWeight.w500,
-                          color: textSearchType == TextSearchType.context ? context.colorScheme.primary : null,
-                        ),
+                MenuItemButton(
+                  child: ListTile(
+                    leading: const Icon(Icons.image_search_rounded),
+                    title: Text(
+                      context.t.search_by_context,
+                      style: context.textTheme.bodyLarge?.copyWith(
+                        fontWeight: FontWeight.w500,
+                        color: textSearchType == TextSearchType.context ? context.colorScheme.primary : null,
                       ),
-                      selectedColor: context.colorScheme.primary,
-                      selected: textSearchType == TextSearchType.context,
                     ),
-                    onPressed: () {
-                      selectedTextSearchType.value = TextSearchType.context;
-                    },
+                    selectedColor: context.colorScheme.primary,
+                    selected: textSearchType == TextSearchType.context,
                   ),
+                  onPressed: () {
+                    selectedTextSearchType.value = TextSearchType.context;
+                  },
                 ),
                 MenuItemButton(
                   child: ListTile(

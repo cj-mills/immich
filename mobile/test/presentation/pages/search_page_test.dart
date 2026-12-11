@@ -32,15 +32,16 @@ void main() {
     return serverInfo;
   }
 
-  testWidgets('uses context search once smart search is reported by the server', (tester) async {
-    final serverInfo = await pumpSearchPage(tester);
-    expect(filenameSearchIcon, findsOneWidget);
-
-    serverInfo.enableSmartSearch();
-    await tester.pumpAndSettle();
+  testWidgets('searches by description of the photo before the server has reported its features', (tester) async {
+    await pumpSearchPage(tester);
 
     expect(contextSearchIcon, findsOneWidget);
     expect(filenameSearchIcon, findsNothing);
+
+    await tester.tap(find.byIcon(Icons.more_vert_rounded));
+    await tester.pumpAndSettle();
+
+    expect(contextSearchIcon, findsNWidgets(2));
   });
 
   testWidgets('keeps the search type selected by the user', (tester) async {

@@ -119,6 +119,24 @@ void main() {
       expect(assets.map((a) => (a as RemoteAsset).id), [partnerAsset.id]);
     });
 
+    test('names the phone\'s own file for an item the phone holds', () async {
+      final user = await ctx.newUser();
+      final onPhone = await ctx.newRemoteAsset(ownerId: user.id, checksum: 'on-the-phone');
+      final elsewhere = await ctx.newRemoteAsset(ownerId: user.id, checksum: 'workstation-only');
+      final person = await ctx.newPerson(ownerId: user.id);
+      await ctx.newFace(assetId: onPhone.id, personId: person.id);
+      await ctx.newFace(assetId: elsewhere.id, personId: person.id);
+      final file1 = await ctx.newLocalAsset(checksum: 'on-the-phone');
+      final file2 = await ctx.newLocalAsset(checksum: 'on-the-phone');
+
+      final assets = await sut.person(user.id, person.id, .day).assetSource(0, 10);
+
+      expect(assets, hasLength(2));
+      final byId = {for (final asset in assets) (asset as RemoteAsset).id: asset.localId};
+      expect([file1.id, file2.id], contains(byId[onPhone.id]));
+      expect(byId[elsewhere.id], isNull);
+    });
+
     test('does not duplicate an asset that has multiple face records for the same person', () async {
       // Regression check for #26723: an INNER JOIN between remote_asset_entity and asset_face_entity
       // fanned out one asset into N rows when N face records pointed at the same (asset, person) pair

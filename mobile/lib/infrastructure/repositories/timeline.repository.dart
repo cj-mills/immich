@@ -485,12 +485,19 @@ class TimelineRepository extends DatabaseAccessor<Drift> with $TimelineRepositor
     required int count,
     GroupAssetsBy groupBy = GroupAssetsBy.day,
   }) {
-    final query = _db.remoteAssetEntity.select()
-      ..where((_) => _personAssetFilter(userId, personId))
-      ..orderBy(_assetDateOrder(groupBy))
+    final localId = subqueryExpression<String>(
+      _db.localAssetEntity.selectOnly()
+        ..addColumns([_db.localAssetEntity.id])
+        ..where(_db.localAssetEntity.checksum.equalsExp(_db.remoteAssetEntity.checksum))
+        ..limit(1),
+    );
+
+    final query = _db.remoteAssetEntity.select().addColumns([localId])
+      ..where(_personAssetFilter(userId, personId))
+      ..orderBy(_assetDateOrder(groupBy).map((order) => order(_db.remoteAssetEntity)).toList())
       ..limit(count, offset: offset);
 
-    return query.map((row) => row.toDto()).get();
+    return query.map((row) => row.readTable(_db.remoteAssetEntity).toDto(localId: row.read(localId))).get();
   }
 
   /// Creates a geographic map query that can dynamically filter on changing [TimelineMapOptions]
