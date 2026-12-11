@@ -16,6 +16,7 @@ import 'package:immich_mobile/data/db/main/table/remote/album_asset.drift.dart';
 import 'package:immich_mobile/data/db/main/table/remote/album_user.drift.dart';
 import 'package:immich_mobile/data/db/main/table/remote/asset.drift.dart';
 import 'package:immich_mobile/data/db/main/table/remote/cloud_id.drift.dart';
+import 'package:immich_mobile/data/db/main/table/remote/combined_vector.drift.dart';
 import 'package:immich_mobile/data/db/main/table/remote/exif.drift.dart';
 import 'package:immich_mobile/data/db/main/table/remote/stack.drift.dart';
 import 'package:immich_mobile/data/db/main/table/user/auth_user.drift.dart';
@@ -25,6 +26,7 @@ import 'package:immich_mobile/data/db/main/table/user/user.drift.dart';
 import 'package:immich_mobile/domain/models/album/album.model.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/asset_edit.model.dart';
+import 'package:immich_mobile/domain/models/combined_vector.model.dart';
 import 'package:immich_mobile/domain/models/memory.model.dart';
 import 'package:immich_mobile/domain/models/user.model.dart';
 import 'package:immich_mobile/domain/models/user_metadata.model.dart';
@@ -73,6 +75,7 @@ class SyncStreamRepository extends DatabaseAccessor<Drift> with $SyncStreamRepos
             await _db.userEntity.deleteAll();
             await _db.userMetadataEntity.deleteAll();
             await _db.remoteAssetCloudIdEntity.deleteAll();
+            await _db.combinedVectorEntity.deleteAll();
             await _db.assetEditEntity.deleteAll();
             await _db.assetOcrEntity.deleteAll();
           });
@@ -395,6 +398,8 @@ class SyncStreamRepository extends DatabaseAccessor<Drift> with $SyncStreamRepos
         for (final metadata in data) {
           if (metadata.key == kMobileMetadataKey) {
             batch.deleteWhere(_db.remoteAssetCloudIdEntity, (row) => row.assetId.equals(metadata.assetId));
+          } else if (metadata.key == kCombinedVectorMetadataKey) {
+            batch.deleteWhere(_db.combinedVectorEntity, (row) => row.assetId.equals(metadata.assetId));
           }
         }
       });
@@ -421,6 +426,21 @@ class SyncStreamRepository extends DatabaseAccessor<Drift> with $SyncStreamRepos
             );
             batch.insert(
               _db.remoteAssetCloudIdEntity,
+              companion.copyWith(assetId: Value(metadata.assetId)),
+              onConflict: DoUpdate((_) => companion),
+            );
+          } else if (metadata.key == kCombinedVectorMetadataKey) {
+            final combined = CombinedVector.fromMetadata(metadata.value);
+            if (combined == null) {
+              _logger.warning('Combined vector of ${metadata.assetId} has an unknown shape and is left out');
+              continue;
+            }
+            final companion = CombinedVectorEntityCompanion(
+              vector: Value(combined.bytes),
+              edited: Value(combined.edited),
+            );
+            batch.insert(
+              _db.combinedVectorEntity,
               companion.copyWith(assetId: Value(metadata.assetId)),
               onConflict: DoUpdate((_) => companion),
             );
