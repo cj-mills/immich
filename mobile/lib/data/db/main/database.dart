@@ -166,7 +166,7 @@ class Drift extends $Drift {
   }
 
   @override
-  int get schemaVersion => 37;
+  int get schemaVersion => 38;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -391,6 +391,9 @@ class Drift extends $Drift {
               },
               from36To37: (m, v37) async {
                 await m.createTable(v37.imageOnlyVectorEntity);
+              },
+              from37To38: (m, v38) async {
+                await m.addColumn(v38.combinedVectorEntity, v38.combinedVectorEntity.newCaptionRequested);
               },
             ),
           );

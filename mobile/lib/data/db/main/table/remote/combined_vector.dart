@@ -9,6 +9,8 @@ class CombinedVectorEntity extends Table with DriftDefaultsMixin {
 
   BoolColumn get edited => boolean()();
 
+  BoolColumn get newCaptionRequested => boolean().withDefault(const Constant(false))();
+
   @override
   Set<Column> get primaryKey => {assetId};
 }

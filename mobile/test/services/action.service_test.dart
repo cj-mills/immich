@@ -17,6 +17,7 @@ void main() {
 
   late MockAssetApiRepository assetApiRepository;
   late MockRemoteAssetRepository remoteAssetRepository;
+  late MockVectorStoreRepository vectorStoreRepository;
 
   late Drift db;
 
@@ -38,11 +39,37 @@ void main() {
     assetApiRepository = MockAssetApiRepository();
     remoteAssetRepository = MockRemoteAssetRepository();
 
-    sut = ActionService(assetApiRepository, remoteAssetRepository);
+    vectorStoreRepository = MockVectorStoreRepository();
+
+    sut = ActionService(assetApiRepository, remoteAssetRepository, vectorStoreRepository);
   });
 
   tearDown(() async {
     await Store.clear();
+  });
+
+  group('ActionService.requestNewCaption', () {
+    const assetId = 'asset_id_1';
+
+    test('asks the workstation, then remembers the request', () async {
+      when(() => assetApiRepository.requestNewCaption(assetId)).thenAnswer((_) async {});
+      when(() => vectorStoreRepository.markNewCaptionRequested(assetId)).thenAnswer((_) async {});
+
+      await sut.requestNewCaption(assetId);
+
+      verifyInOrder([
+        () => assetApiRepository.requestNewCaption(assetId),
+        () => vectorStoreRepository.markNewCaptionRequested(assetId),
+      ]);
+    });
+
+    test('remembers nothing when the workstation cannot be asked', () async {
+      when(() => assetApiRepository.requestNewCaption(assetId)).thenThrow(Exception('unreachable'));
+
+      await expectLater(sut.requestNewCaption(assetId), throwsException);
+
+      verifyNever(() => vectorStoreRepository.markNewCaptionRequested(any()));
+    });
   });
 
   group('ActionService.updateRating', () {

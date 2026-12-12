@@ -6,6 +6,7 @@ import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/data/db/main/table/local/asset.dart';
 import 'package:immich_mobile/data/db/main/table/local/image_only_vector.drift.dart';
 import 'package:immich_mobile/data/db/main/table/remote/asset.dart';
+import 'package:immich_mobile/data/db/main/table/remote/combined_vector.drift.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/combined_vector.model.dart';
 
@@ -21,6 +22,26 @@ class VectorStoreRepository extends DatabaseAccessor<Drift> with $VectorStoreRep
 
     final row = await query.getSingleOrNull();
     return row == null ? null : CombinedVector.fromBytes(row.vector, edited: row.edited);
+  }
+
+  /// What is known of the caption of the item [assetId], now and whenever it changes, or null
+  /// while the store holds no combined vector for the item.
+  Stream<CaptionMark?> watchCaptionMark(String assetId) {
+    final row = _db.combinedVectorEntity;
+    final query = row.selectOnly()
+      ..addColumns([row.edited, row.newCaptionRequested])
+      ..where(row.assetId.equals(assetId));
+
+    return query
+        .map((found) => (edited: found.read(row.edited)!, newCaptionRequested: found.read(row.newCaptionRequested)!))
+        .watchSingleOrNull();
+  }
+
+  /// Remembers that a new caption was requested for the item [assetId], until sync next delivers
+  /// the item's combined vector.
+  Future<void> markNewCaptionRequested(String assetId) {
+    final update = _db.combinedVectorEntity.update()..where((row) => row.assetId.equals(assetId));
+    return update.write(const CombinedVectorEntityCompanion(newCaptionRequested: Value(true)));
   }
 
   /// How many items have a combined vector.

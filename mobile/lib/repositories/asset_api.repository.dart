@@ -1,4 +1,5 @@
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:immich_mobile/constants/constants.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/asset_edit.model.dart' hide AssetEditAction;
 import 'package:immich_mobile/domain/models/stack.model.dart';
@@ -78,6 +79,13 @@ class AssetApiRepository extends ApiRepository {
 
   Future<void> updateDescription(String assetId, String description) {
     return _api.updateAsset(assetId, UpdateAssetDto(description: Optional.present(description)));
+  }
+
+  Future<void> requestNewCaption(String assetId) {
+    return _api.updateAssetMetadata(
+      assetId,
+      AssetMetadataUpsertDto(items: [AssetMetadataUpsertItemDto(key: kNewCaptionMetadataKey)]),
+    );
   }
 
   Future<void> updateRating(String assetId, int? rating) {

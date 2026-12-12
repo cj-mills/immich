@@ -1556,6 +1556,8 @@
   "never": "Never",
   "new_album": "New Album",
   "new_api_key": "New API Key",
+  "new_caption_request": "Ask for a new caption",
+  "new_caption_requested": "A new caption is on its way",
   "new_feature": "New Feature",
   "new_passkey": "New passkey",
   "new_password": "New password",

@@ -1,5 +1,6 @@
 // ignore_for_file: unused-code
 
+import 'package:immich_mobile/data/db/main/dao/vector_store.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/infrastructure/repositories/backup.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/local_album.repository.dart';
@@ -41,6 +42,8 @@ class MockRemoteAlbumRepository extends Mock implements RemoteAlbumRepository {}
 class MockLocalAssetRepository extends Mock implements LocalAssetRepository {}
 
 class MockRemoteAssetRepository extends Mock implements RemoteAssetRepository {}
+
+class MockVectorStoreRepository extends Mock implements VectorStoreRepository {}
 
 class MockTrashedLocalAssetRepository extends Mock implements TrashedLocalAssetRepository {}
 

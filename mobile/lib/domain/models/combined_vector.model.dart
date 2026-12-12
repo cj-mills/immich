@@ -1,5 +1,10 @@
 import 'dart:typed_data';
 
+/// What the phone knows of a backed-up item's caption: whether it is one a person changed or
+/// cleared, and whether a new caption was requested on this phone since the workstation last
+/// published the item's vector.
+typedef CaptionMark = ({bool edited, bool newCaptionRequested});
+
 /// The vector a backed-up item is searched by, as the workstation published it, with whether the
 /// caption it was made from is one a person changed or cleared.
 class CombinedVector {

@@ -114,6 +114,46 @@ void main() {
     expect((await sut.get(good))!.vector.first, 0.75);
   });
 
+  test('says nothing of the caption of an item it holds no vector for', () async {
+    final item = await newItem();
+
+    expect(await sut.watchCaptionMark(item).first, isNull);
+  });
+
+  test('says whether an item\'s caption is an edited caption', () async {
+    final item = await newItem();
+    final other = await newItem();
+    await sync.updateAssetsMetadataV1([_published(item, _vector(0.5), edited: true), _published(other, _vector(0.5))]);
+
+    expect(await sut.watchCaptionMark(item).first, (edited: true, newCaptionRequested: false));
+    expect(await sut.watchCaptionMark(other).first, (edited: false, newCaptionRequested: false));
+  });
+
+  test('remembers that a new caption was requested, for that item alone', () async {
+    final item = await newItem();
+    final other = await newItem();
+    await sync.updateAssetsMetadataV1([
+      _published(item, _vector(0.5), edited: true),
+      _published(other, _vector(0.5), edited: true),
+    ]);
+
+    await sut.markNewCaptionRequested(item);
+
+    expect(await sut.watchCaptionMark(item).first, (edited: true, newCaptionRequested: true));
+    expect(await sut.watchCaptionMark(other).first, (edited: true, newCaptionRequested: false));
+    expect((await sut.get(item))!.vector.first, 0.5);
+  });
+
+  test('forgets the request when sync delivers the item\'s vector again', () async {
+    final item = await newItem();
+    await sync.updateAssetsMetadataV1([_published(item, _vector(0.5), edited: true)]);
+    await sut.markNewCaptionRequested(item);
+
+    await sync.updateAssetsMetadataV1([_published(item, _vector(0.75))]);
+
+    expect(await sut.watchCaptionMark(item).first, (edited: false, newCaptionRequested: false));
+  });
+
   test('is emptied when the server asks for sync to start again', () async {
     final item = await newItem();
     await sync.updateAssetsMetadataV1([_published(item, _vector(0.5))]);

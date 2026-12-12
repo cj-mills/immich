@@ -150,6 +150,22 @@ class ActionNotifier extends Notifier<void> {
     }
   }
 
+  Future<ActionResult> requestNewCaption(ActionSource source) async {
+    final ids = _getRemoteIdsForSource(source);
+    if (ids.length != 1) {
+      _logger.warning('requestNewCaption called with multiple assets, expected single asset');
+      return ActionResult(count: ids.length, success: false, error: 'Expected single asset for new caption request');
+    }
+
+    try {
+      await _service.requestNewCaption(ids.first);
+      return const ActionResult(count: 1, success: true);
+    } catch (error, stack) {
+      _logger.severe('Failed to request a new caption for asset', error, stack);
+      return ActionResult(count: 1, success: false, error: error.toString());
+    }
+  }
+
   Future<ActionResult> updateRating(ActionSource source, int? rating) async {
     final ids = _getRemoteIdsForSource(source);
     if (ids.length != 1) {

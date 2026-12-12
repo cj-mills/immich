@@ -438,6 +438,7 @@ class SyncStreamRepository extends DatabaseAccessor<Drift> with $SyncStreamRepos
             final companion = CombinedVectorEntityCompanion(
               vector: Value(combined.bytes),
               edited: Value(combined.edited),
+              newCaptionRequested: const Value(false),
             );
             batch.insert(
               _db.combinedVectorEntity,
