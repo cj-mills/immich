@@ -145,6 +145,8 @@ void main() {
     when(() => backgroundSync.syncLocal(full: any(named: 'full'))).thenAnswer((_) async {});
     when(() => backgroundSync.syncRemote()).thenAnswer((_) async => true);
     when(() => backgroundSync.hashAssets()).thenAnswer((_) async {});
+    when(() => backgroundSync.embedPhoneOnlyItems()).thenAnswer((_) async {});
+    when(() => backgroundSync.cancelEmbedding()).thenAnswer((_) async {});
 
     container = ProviderContainer(
       overrides: [

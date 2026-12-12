@@ -34,6 +34,7 @@ class BackgroundSyncManager {
   Cancelable<void>? _deviceAlbumSyncTask;
   Cancelable<void>? _linkedAlbumSyncTask;
   Cancelable<void>? _hashTask;
+  Cancelable<void>? _embedTask;
 
   BackgroundSyncManager({
     this.onRemoteSyncStart,
@@ -54,7 +55,13 @@ class BackgroundSyncManager {
   // stays referenced but frozen, so on resume the dedupe guards would hand back the
   // stale task instead of syncing (#28082). Websocket and cloud-id are excluded - the
   // resume path never restarts them. [_allTasks] builds on this so the lists can't drift.
-  List<Cancelable?> get _resumeSyncTasks => [_syncTask, _deviceAlbumSyncTask, _hashTask, _linkedAlbumSyncTask];
+  List<Cancelable?> get _resumeSyncTasks => [
+    _syncTask,
+    _deviceAlbumSyncTask,
+    _hashTask,
+    _linkedAlbumSyncTask,
+    _embedTask,
+  ];
 
   List<Cancelable?> get _allTasks => [_syncWebsocketTask, _cloudIdSyncTask, ..._resumeSyncTasks];
 
@@ -67,6 +74,7 @@ class BackgroundSyncManager {
     _linkedAlbumSyncTask = null;
     _deviceAlbumSyncTask = null;
     _hashTask = null;
+    _embedTask = null;
     await _cancelAll(tasks);
   }
 
@@ -77,7 +85,14 @@ class BackgroundSyncManager {
     _deviceAlbumSyncTask = null;
     _hashTask = null;
     _linkedAlbumSyncTask = null;
+    _embedTask = null;
     await _cancelAll(tasks);
+  }
+
+  Future<void> cancelEmbedding() async {
+    final task = _embedTask;
+    _embedTask = null;
+    await _cancelAll([task]);
   }
 
   // Cancels every task in [tasks] and waits for them to unwind. Callers null out
@@ -155,6 +170,25 @@ class BackgroundSyncManager {
             onHashingError?.call(error.toString());
           }
         });
+  }
+
+  Future<void> embedPhoneOnlyItems() {
+    if (_embedTask != null) {
+      return _embedTask!.future.catchError((_) {}, test: (error) => error is CanceledError);
+    }
+
+    final task = _embedTask = runInIsolateGentle(
+      computation: (ref) => ref.read(phoneEmbeddingServiceProvider).embedPhoneOnlyItems(),
+      debugLabel: 'embed-phone-only-items',
+    );
+
+    return task
+        .whenComplete(() {
+          if (identical(_embedTask, task)) {
+            _embedTask = null;
+          }
+        })
+        .catchError((_) {}, test: (error) => error is CanceledError);
   }
 
   Future<bool> syncRemote({bool enqueue = false}) {

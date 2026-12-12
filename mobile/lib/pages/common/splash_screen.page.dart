@@ -343,7 +343,9 @@ class SplashScreenPageState extends ConsumerState<SplashScreenPage> {
 
                   bool syncSuccess = false;
                   await Future.wait([
-                    backgroundManager.syncLocal(full: true),
+                    backgroundManager.syncLocal(full: true).then((_) {
+                      unawaited(lifeCycle.embedPhoneOnlyItems());
+                    }),
                     backgroundManager.syncRemote().then((success) => syncSuccess = success),
                   ]);
 

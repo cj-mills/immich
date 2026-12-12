@@ -16,4 +16,7 @@ abstract class EmbedderApi {
 
   @TaskQueue(type: TaskQueueType.serialBackgroundThread)
   Float64List embedText(String text);
+
+  @TaskQueue(type: TaskQueueType.serialBackgroundThread)
+  Float64List embedItem(String id, bool isVideo);
 }

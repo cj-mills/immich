@@ -134,7 +134,9 @@ class AppLifeCycleNotifier extends StateNotifier<AppLifeCycleEnum> {
         _safeRun(() {
           final full = CurrentPlatform.isAndroid || _fullSyncPending;
           _fullSyncPending = false;
-          return backgroundManager.syncLocal(full: full);
+          return backgroundManager.syncLocal(full: full).then((_) {
+            unawaited(embedPhoneOnlyItems());
+          });
         }, "syncLocal"),
         _safeRun(() async {
           syncSuccess = await backgroundManager.syncRemote();
@@ -159,6 +161,16 @@ class AppLifeCycleNotifier extends StateNotifier<AppLifeCycleEnum> {
       }
     } catch (e, stackTrace) {
       _log.severe("Error during background sync", e, stackTrace);
+    }
+  }
+
+  /// Embeds the phone-only items, once the files a local sync has just read are hashed, unless
+  /// the app has left the front by then.
+  Future<void> embedPhoneOnlyItems() async {
+    final backgroundManager = _ref.read(backgroundSyncProvider);
+    await backgroundManager.hashAssets();
+    if (state == AppLifeCycleEnum.active || state == AppLifeCycleEnum.resumed) {
+      await backgroundManager.embedPhoneOnlyItems();
     }
   }
 
@@ -219,6 +231,8 @@ class AppLifeCycleNotifier extends StateNotifier<AppLifeCycleEnum> {
   }
 
   Future<void> _performPause() {
+    unawaited(_ref.read(backgroundSyncProvider).cancelEmbedding());
+
     if (_ref.read(authProvider).isAuthenticated) {
       _ref.read(backupProvider.notifier).stopForegroundBackup(reason: "the app being sent to the background");
 

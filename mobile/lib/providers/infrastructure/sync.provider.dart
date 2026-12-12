@@ -1,6 +1,11 @@
+import 'dart:typed_data';
+
+import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/services/hash.service.dart';
 import 'package:immich_mobile/domain/services/local_sync.service.dart';
+import 'package:immich_mobile/domain/services/phone_embedding.service.dart';
 import 'package:immich_mobile/domain/services/sync_stream.service.dart';
 import 'package:immich_mobile/infrastructure/repositories/sync_api.repository.dart';
 import 'package:immich_mobile/providers/api.provider.dart';
@@ -48,4 +53,20 @@ final hashServiceProvider = Provider((ref) {
     trashedLocalAssetRepository: db.trashedLocalAssetRepository,
     cancellation: ref.watch(cancellationProvider),
   );
+});
+
+const _kUnreadableItemCode = 'unreadable-item';
+
+final phoneEmbeddingServiceProvider = Provider((ref) {
+  final embedder = ref.watch(embedderApiProvider);
+  return PhoneEmbeddingService(ref.watch(driftProvider).vectorStoreRepository, (item) async {
+    try {
+      return Float32List.fromList(await embedder.embedItem(item.id, item.type == AssetType.video));
+    } on PlatformException catch (error) {
+      if (error.code == _kUnreadableItemCode) {
+        throw UnreadableItemException(error.message ?? '');
+      }
+      rethrow;
+    }
+  }, cancellation: ref.watch(cancellationProvider));
 });

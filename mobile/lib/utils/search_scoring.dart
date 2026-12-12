@@ -7,10 +7,10 @@ import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// Runs the search texts listed in `searches.json` in the app's external files folder through
-/// [service] and writes `search-results.json` beside it: for each text, the checksums of the first
-/// page of items, best first, and the milliseconds the search took. It does nothing unless the
-/// first file is there and the second is not, so a scoring run is asked for by pushing one file
-/// with `adb` and starting the app.
+/// [service] and writes `search-results.json` beside it: for each text, the checksums and the file
+/// names of the first page of items, best first, and the milliseconds the search took. A left-out
+/// item has no checksum. It does nothing unless the first file is there and the second is not, so a
+/// scoring run is asked for by pushing one file with `adb` and starting the app.
 Future<void> scoreSearchesIfAsked(SearchService Function() service) async {
   if (!Platform.isAndroid) {
     return;
@@ -46,6 +46,7 @@ Future<void> scoreSearchesIfAsked(SearchService Function() service) async {
       'query': text,
       'milliseconds': watch.elapsedMilliseconds,
       'checksums': [for (final asset in found?.assets ?? const <BaseAsset>[]) asset.checksum],
+      'names': [for (final asset in found?.assets ?? const <BaseAsset>[]) asset.name],
     });
   }
   final written = await File('${results.path}.part').writeAsString(jsonEncode(scored));

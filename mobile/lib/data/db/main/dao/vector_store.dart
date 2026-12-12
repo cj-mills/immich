@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart';
 import 'package:immich_mobile/data/db/main/dao/vector_store.drift.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
+import 'package:immich_mobile/data/db/main/table/local/asset.dart';
+import 'package:immich_mobile/data/db/main/table/local/image_only_vector.drift.dart';
 import 'package:immich_mobile/data/db/main/table/remote/asset.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/combined_vector.model.dart';
@@ -24,11 +26,13 @@ class VectorStoreRepository extends DatabaseAccessor<Drift> with $VectorStoreRep
   /// How many items have a combined vector.
   Future<int> count() => _db.combinedVectorEntity.count().getSingle();
 
-  /// The items whose combined vectors are nearest [query], nearest first, [limit] of them after
-  /// the first [offset]. Items in the trash are left out, as are those of another [visibility]
-  /// and those outside [type], [favorite], [takenAfter] and [takenBefore] where given. Each item
-  /// names the phone's own file when the phone holds one.
-  Future<List<RemoteAsset>> nearest(
+  /// The items whose vectors are nearest [query], nearest first, [limit] of them after the first
+  /// [offset]. A backed-up item is ranked by its combined vector and a phone-only item by the
+  /// image-only vector the phone made. Items in the trash are left out, as are those of another
+  /// [visibility] and those outside [type], [favorite], [takenAfter] and [takenBefore] where given;
+  /// phone-only items are in no archive. Each backed-up item names the phone's own file when the
+  /// phone holds one.
+  Future<List<BaseAsset>> nearest(
     Float32List query, {
     required AssetVisibility visibility,
     AssetType? type,
@@ -53,43 +57,160 @@ class VectorStoreRepository extends DatabaseAccessor<Drift> with $VectorStoreRep
       searched &= asset.createdAt.isSmallerOrEqualValue(takenBefore);
     }
 
-    final vectors = _db.combinedVectorEntity.selectOnly()
+    final combined = _db.combinedVectorEntity.selectOnly()
       ..addColumns([_db.combinedVectorEntity.assetId, _db.combinedVectorEntity.vector])
       ..join([innerJoin(asset, asset.id.equalsExp(_db.combinedVectorEntity.assetId), useColumns: false)])
       ..where(searched);
 
-    final ids = <String>[];
-    final scores = <double>[];
-    for (final row in await vectors.get()) {
-      final vector = CombinedVector.fromBytes(row.read(_db.combinedVectorEntity.vector)!, edited: false).vector;
-      if (vector.length != query.length) {
-        continue;
+    final ranked = <_Ranked>[];
+    for (final row in await combined.get()) {
+      final score = _dot(row.read(_db.combinedVectorEntity.vector)!, query);
+      if (score != null) {
+        ranked.add((id: row.read(_db.combinedVectorEntity.assetId)!, score: score, phoneOnly: false));
       }
-      var score = 0.0;
-      for (var i = 0; i < vector.length; i++) {
-        score += vector[i] * query[i];
-      }
-      ids.add(row.read(_db.combinedVectorEntity.assetId)!);
-      scores.add(score);
     }
 
-    final order = List.generate(ids.length, (i) => i)..sort((a, b) => scores[b].compareTo(scores[a]));
-    final page = [for (final i in order.skip(offset).take(limit)) ids[i]];
-    if (page.isEmpty) {
-      return const [];
+    final file = _db.localAssetEntity;
+    if (visibility == AssetVisibility.timeline) {
+      var phoneOnly = _replaced.not();
+      if (type != null) {
+        phoneOnly &= file.type.equalsValue(type);
+      }
+      if (favorite) {
+        phoneOnly &= file.isFavorite.equals(true);
+      }
+      if (takenAfter != null) {
+        phoneOnly &= file.createdAt.isBiggerOrEqualValue(takenAfter);
+      }
+      if (takenBefore != null) {
+        phoneOnly &= file.createdAt.isSmallerOrEqualValue(takenBefore);
+      }
+
+      final imageOnly = _db.imageOnlyVectorEntity.selectOnly()
+        ..addColumns([_db.imageOnlyVectorEntity.assetId, _db.imageOnlyVectorEntity.vector])
+        ..join([innerJoin(file, file.id.equalsExp(_db.imageOnlyVectorEntity.assetId), useColumns: false)])
+        ..where(phoneOnly);
+
+      for (final row in await imageOnly.get()) {
+        final score = _dot(row.read(_db.imageOnlyVectorEntity.vector)!, query);
+        if (score != null) {
+          ranked.add((id: row.read(_db.imageOnlyVectorEntity.assetId)!, score: score, phoneOnly: true));
+        }
+      }
     }
 
-    final localId = subqueryExpression<String>(
-      _db.localAssetEntity.selectOnly()
-        ..addColumns([_db.localAssetEntity.id])
-        ..where(_db.localAssetEntity.checksum.equalsExp(asset.checksum))
-        ..limit(1),
-    );
-    final items = asset.select().addColumns([localId])..where(asset.id.isIn(page));
-    final byId = {
-      for (final row in await items.get()) row.read(asset.id)!: row.readTable(asset).toDto(localId: row.read(localId)),
-    };
+    ranked.sort((a, b) => b.score.compareTo(a.score));
+    final page = ranked.skip(offset).take(limit).toList();
+    final backedUpIds = [
+      for (final item in page)
+        if (!item.phoneOnly) item.id,
+    ];
+    final phoneOnlyIds = [
+      for (final item in page)
+        if (item.phoneOnly) item.id,
+    ];
 
-    return [for (final id in page) ?byId[id]];
+    final backedUp = <String, BaseAsset>{};
+    if (backedUpIds.isNotEmpty) {
+      final localId = subqueryExpression<String>(
+        file.selectOnly()
+          ..addColumns([file.id])
+          ..where(file.checksum.equalsExp(asset.checksum))
+          ..limit(1),
+      );
+      final items = asset.select().addColumns([localId])..where(asset.id.isIn(backedUpIds));
+      for (final row in await items.get()) {
+        final item = row.readTable(asset);
+        backedUp[item.id] = item.toDto(localId: row.read(localId));
+      }
+    }
+
+    final onPhone = <String, BaseAsset>{};
+    if (phoneOnlyIds.isNotEmpty) {
+      final remoteId = subqueryExpression<String>(
+        asset.selectOnly()
+          ..addColumns([asset.id])
+          ..where(asset.checksum.equalsExp(file.checksum))
+          ..limit(1),
+      );
+      final items = file.select().addColumns([remoteId])..where(file.id.isIn(phoneOnlyIds));
+      for (final row in await items.get()) {
+        final item = row.readTable(file);
+        onPhone[item.id] = item.toDto(remoteId: row.read(remoteId));
+      }
+    }
+
+    return [for (final item in page) ?(item.phoneOnly ? onPhone : backedUp)[item.id]];
   }
+
+  /// The phone-only items that have no image-only vector, or one made before the item's file last
+  /// changed, the most recent first, at most [limit] of them.
+  Future<List<LocalAsset>> phoneOnlyItemsWithoutVector({required int limit}) {
+    final file = _db.localAssetEntity;
+    final hasVector = existsQuery(
+      _db.imageOnlyVectorEntity.selectOnly()
+        ..addColumns([_db.imageOnlyVectorEntity.assetId])
+        ..where(
+          _db.imageOnlyVectorEntity.assetId.equalsExp(file.id) &
+              _db.imageOnlyVectorEntity.fileUpdatedAt.equalsExp(file.updatedAt),
+        ),
+    );
+    final query = file.select()
+      ..where((_) => hasVector.not() & _replaced.not())
+      ..orderBy([(row) => OrderingTerm.desc(row.createdAt), (row) => OrderingTerm.desc(row.id)])
+      ..limit(limit);
+
+    return query.map((row) => row.toDto()).get();
+  }
+
+  /// Keeps [vector] as the image-only vector of the phone's item [item], made from its file as it
+  /// was when [item] was read. An empty vector marks an item the phone could not read, which no
+  /// search finds.
+  Future<void> putImageOnlyVector(LocalAsset item, Float32List vector) {
+    final companion = ImageOnlyVectorEntityCompanion(
+      vector: Value(Uint8List.sublistView(vector)),
+      fileUpdatedAt: Value(item.updatedAt),
+    );
+    return _db.imageOnlyVectorEntity.insertOne(
+      companion.copyWith(assetId: Value(item.id)),
+      onConflict: DoUpdate((_) => companion),
+    );
+  }
+
+  /// Drops the image-only vector of every item the workstation's combined vector has arrived for,
+  /// unless the item's backed-up copy is in the trash.
+  Future<void> dropReplacedImageOnlyVectors() {
+    final file = _db.localAssetEntity;
+    final replaced = file.selectOnly()
+      ..addColumns([file.id])
+      ..where(_replaced);
+
+    return (_db.imageOnlyVectorEntity.delete()..where((row) => row.assetId.isInQuery(replaced))).go();
+  }
+
+  Expression<bool> get _replaced {
+    final asset = _db.remoteAssetEntity;
+    return existsQuery(
+      asset.selectOnly()
+        ..addColumns([asset.id])
+        ..join([
+          innerJoin(_db.combinedVectorEntity, _db.combinedVectorEntity.assetId.equalsExp(asset.id), useColumns: false),
+        ])
+        ..where(asset.checksum.equalsExp(_db.localAssetEntity.checksum) & asset.deletedAt.isNull()),
+    );
+  }
+}
+
+typedef _Ranked = ({String id, double score, bool phoneOnly});
+
+double? _dot(Uint8List stored, Float32List query) {
+  final vector = CombinedVector.fromBytes(stored, edited: false).vector;
+  if (vector.length != query.length) {
+    return null;
+  }
+  var score = 0.0;
+  for (var i = 0; i < vector.length; i++) {
+    score += vector[i] * query[i];
+  }
+  return score;
 }
