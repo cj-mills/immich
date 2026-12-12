@@ -19,4 +19,13 @@ abstract class EmbedderApi {
 
   @TaskQueue(type: TaskQueueType.serialBackgroundThread)
   Float64List embedItem(String id, bool isVideo);
+
+  bool isPluggedIn();
+
+  void embedOlderItemsWhenPluggedIn();
+}
+
+@FlutterApi()
+abstract class BackgroundItemsFlutterApi {
+  void onItemsChanged();
 }

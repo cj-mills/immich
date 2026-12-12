@@ -10,6 +10,7 @@ import 'package:immich_mobile/data/store.dart';
 import 'package:immich_mobile/domain/services/hash.service.dart';
 import 'package:immich_mobile/domain/services/local_sync.service.dart';
 import 'package:immich_mobile/domain/services/log.service.dart';
+import 'package:immich_mobile/domain/services/phone_embedding.service.dart';
 import 'package:immich_mobile/domain/services/sync_stream.service.dart';
 // ignore: library_prefixes
 import 'package:immich_mobile/entities/store.entity.dart' as dbStore;
@@ -17,6 +18,7 @@ import 'package:immich_mobile/extensions/platform_extensions.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
 import 'package:immich_mobile/platform/background_worker_api.g.dart';
 import 'package:immich_mobile/platform/background_worker_lock_api.g.dart';
+import 'package:immich_mobile/platform/embedder_api.g.dart';
 import 'package:immich_mobile/providers/backup/backup.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/cancel.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/platform.provider.dart';
@@ -58,7 +60,7 @@ class BackgroundWorkerFgService {
   Future<bool> wasLaunchedInBackground() => _foregroundHostApi.wasLaunchedInBackground();
 }
 
-class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
+class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi implements BackgroundItemsFlutterApi {
   ProviderContainer? _ref;
   final DataController _dataController;
   final BackgroundWorkerBgHostApi _backgroundHostApi;
@@ -67,8 +69,12 @@ class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
   late LocalSyncService _localSyncService;
   late SyncStreamService _remoteSyncService;
   late HashService _hashService;
+  late PhoneEmbeddingService _phoneEmbeddingService;
+  late EmbedderApi _embedderApi;
 
   bool _isCleanedUp = false;
+  Future<void>? _albumReads;
+  Future<void>? _embedding;
 
   BackgroundWorkerBgService({
     required this._dataController,
@@ -86,7 +92,10 @@ class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
     _localSyncService = ref.read(localSyncServiceProvider);
     _remoteSyncService = ref.read(syncStreamServiceProvider);
     _hashService = ref.read(hashServiceProvider);
+    _phoneEmbeddingService = ref.read(phoneEmbeddingServiceProvider);
+    _embedderApi = ref.read(embedderApiProvider);
     BackgroundWorkerFlutterApi.setUp(this);
+    BackgroundItemsFlutterApi.setUp(this);
   }
 
   bool get _isBackupEnabled => SettingsRepository.instance.appConfig.backup.enabled;
@@ -193,12 +202,15 @@ class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
     );
     final sw = Stopwatch()..start();
     try {
-      if (!await _syncAssets(hashTimeout: hashTimeout)) {
+      final syncing = _syncAssets(hashTimeout: hashTimeout);
+      _albumReads = syncing.then((_) {}, onError: (_) {});
+      final isSynced = await syncing;
+      if (!isSynced) {
         _logger.warning("Remote sync did not complete successfully, skipping backup");
-        return true;
       }
 
-      final backupFuture = _handleBackup(remoteSync: Future.value(true));
+      final embedding = _embedding = _embedPhoneOnlyItems();
+      final backupFuture = isSynced ? _handleBackup(remoteSync: Future.value(true)) : Future.value(true);
       Timer? cancelTimer;
       if (backupTimeout != null) {
         cancelTimer = Timer(backupTimeout, () {
@@ -209,7 +221,9 @@ class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
         });
       }
       try {
-        return await backupFuture;
+        final needsRetry = await backupFuture;
+        await embedding;
+        return needsRetry;
       } finally {
         cancelTimer?.cancel();
       }
@@ -221,6 +235,23 @@ class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
       _logger.info("$debugLabel completed in ${sw.elapsed.inSeconds}s");
       await _cleanup();
     }
+  }
+
+  /// Reads the phone's albums again during a run, so that an item that arrived after the run read
+  /// them is embedded by this run.
+  @override
+  void onItemsChanged() {
+    _albumReads = _albumReads?.then((_) async {
+      if (_isCleanedUp) {
+        return;
+      }
+
+      try {
+        await _localSyncService.sync();
+      } catch (error, stack) {
+        _logger.warning("Failed to read the phone's albums again", error, stack);
+      }
+    });
   }
 
   @override
@@ -263,6 +294,7 @@ class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
       }
 
       // Workers share one sqlite connection, so DB teardown must wait until every worker has stopped using it.
+      await Future.wait([?_albumReads, ?_embedding]).timeout(const Duration(seconds: 3), onTimeout: () => const []);
       await Future.wait([if (nativeSyncApi != null) nativeSyncApi.cancelHashing()]);
       await workerManagerPatch.dispose().catchError((_) async {});
       await Future.wait([LogService.I.dispose(), dbStore.Store.dispose()]);
@@ -312,13 +344,33 @@ class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
     return needsRetry ?? true;
   }
 
+  Future<void> _embedPhoneOnlyItems() async {
+    if (_isCleanedUp) {
+      return;
+    }
+
+    try {
+      final hasItemsLeft = await _phoneEmbeddingService.embedPhoneOnlyItems();
+      if (hasItemsLeft && !_isCleanedUp) {
+        await _embedderApi.embedOlderItemsWhenPluggedIn();
+      }
+    } catch (error, stack) {
+      _logger.severe("Failed to embed phone-only items", error, stack);
+    }
+  }
+
   Future<bool> _syncAssets({Duration? hashTimeout}) async {
     await _localSyncService.sync();
     if (_isCleanedUp) {
       return false;
     }
 
-    final isSuccess = await _remoteSyncService.sync();
+    var isSuccess = false;
+    try {
+      isSuccess = await _remoteSyncService.sync();
+    } catch (error, stack) {
+      _logger.warning("Remote sync failed", error, stack);
+    }
     if (_isCleanedUp) {
       return isSuccess;
     }

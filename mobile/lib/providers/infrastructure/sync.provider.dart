@@ -59,14 +59,19 @@ const _kUnreadableItemCode = 'unreadable-item';
 
 final phoneEmbeddingServiceProvider = Provider((ref) {
   final embedder = ref.watch(embedderApiProvider);
-  return PhoneEmbeddingService(ref.watch(driftProvider).vectorStoreRepository, (item) async {
-    try {
-      return Float32List.fromList(await embedder.embedItem(item.id, item.type == AssetType.video));
-    } on PlatformException catch (error) {
-      if (error.code == _kUnreadableItemCode) {
-        throw UnreadableItemException(error.message ?? '');
+  return PhoneEmbeddingService(
+    ref.watch(driftProvider).vectorStoreRepository,
+    (item) async {
+      try {
+        return Float32List.fromList(await embedder.embedItem(item.id, item.type == AssetType.video));
+      } on PlatformException catch (error) {
+        if (error.code == _kUnreadableItemCode) {
+          throw UnreadableItemException(error.message ?? '');
+        }
+        rethrow;
       }
-      rethrow;
-    }
-  }, cancellation: ref.watch(cancellationProvider));
+    },
+    isPluggedIn: embedder.isPluggedIn,
+    cancellation: ref.watch(cancellationProvider),
+  );
 });

@@ -8,6 +8,7 @@ import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
+import app.alextran.immich.background.BackgroundWorkerApiImpl
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.EmbeddingEngine
 import com.google.ai.edge.litertlm.EmbeddingEngineConfig
@@ -53,6 +54,12 @@ class EmbedderApiImpl(context: Context) : EmbedderApi {
     val vector =
       engine.computeEmbedding(listOf(InputData.Image(jpeg)), EmbeddingOptions(true, null, null, VISION_TOKENS)).embedding
     return DoubleArray(vector.size) { vector[it].toDouble() }
+  }
+
+  override fun isPluggedIn(): Boolean = BackgroundWorkerApiImpl.isPluggedIn(ctx)
+
+  override fun embedOlderItemsWhenPluggedIn() {
+    BackgroundWorkerApiImpl.enqueueOlderItemsWorker(ctx)
   }
 
   private fun image(id: Long): Bitmap {

@@ -15,6 +15,7 @@ import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
 import app.alextran.immich.MainActivity
 import app.alextran.immich.R
+import app.alextran.immich.embedder.BackgroundItemsFlutterApi
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
@@ -57,15 +58,51 @@ class BackgroundWorker(context: Context, params: WorkerParameters) :
 
   private var foregroundFuture: ListenableFuture<Void>? = null
 
+  private var itemsApi: BackgroundItemsFlutterApi? = null
+
+  @Volatile
+  private var needsFollowingRun = false
+
+  @Volatile
+  private var needsOlderItemsRun = false
+
+  private val isOlderItemsWorker: Boolean
+    get() = tags.contains(BackgroundWorkerApiImpl.OLDER_ITEMS_TAG)
+
   companion object {
     private const val NOTIFICATION_CHANNEL_ID = "immich::background_worker::notif"
     private const val NOTIFICATION_ID = 100
     private val activeWorker = AtomicReference<BackgroundWorker?>(null)
+    private const val MAX_MINUTES = 20L
+    private const val OLDER_ITEMS_MAX_MINUTES = 6L
+
+    fun isOlderItemsWorkerRunning(): Boolean = activeWorker.get()?.isOlderItemsWorker == true
+
+    fun onOlderItemsWorkerEnqueued() {
+      activeWorker.get()?.needsFollowingRun = false
+    }
+
+    fun onRunRequested() {
+      val worker = activeWorker.get() ?: return
+      worker.needsFollowingRun = true
+      Handler(Looper.getMainLooper()).post { worker.itemsApi?.onItemsChanged {} }
+    }
+
+    fun deferOlderItemsRun(): Boolean {
+      val worker = activeWorker.get() ?: return false
+      worker.needsOlderItemsRun = true
+      return true
+    }
   }
 
   override fun startWork(): ListenableFuture<Result> {
     if (!activeWorker.compareAndSet(null, this)) {
       Log.i(TAG, "Another background worker is running, skipping")
+      if (isOlderItemsWorker) {
+        deferOlderItemsRun()
+      } else {
+        onRunRequested()
+      }
       return Futures.immediateFuture(Result.success())
     }
 
@@ -103,6 +140,7 @@ class BackgroundWorker(context: Context, params: WorkerParameters) :
         MainActivity.registerPlugins(ctx, engine!!)
         flutterApi =
           BackgroundWorkerFlutterApi(binaryMessenger = engine!!.dartExecutor.binaryMessenger)
+        itemsApi = BackgroundItemsFlutterApi(binaryMessenger = engine!!.dartExecutor.binaryMessenger)
         BackgroundWorkerBgHostApi.setUp(
           binaryMessenger = engine!!.dartExecutor.binaryMessenger,
           api = this
@@ -130,7 +168,8 @@ class BackgroundWorker(context: Context, params: WorkerParameters) :
    * This method acts as a bridge between the native Android background task system and Flutter.
    */
   override fun onInitialized() {
-    flutterApi?.onAndroidUpload(maxMinutesArg = 20) { handleHostResult(it) }
+    val maxMinutes = if (isOlderItemsWorker) OLDER_ITEMS_MAX_MINUTES else MAX_MINUTES
+    flutterApi?.onAndroidUpload(maxMinutesArg = maxMinutes) { handleHostResult(it) }
   }
 
   // TODO: Move this to a separate NotificationManager class
@@ -233,9 +272,20 @@ class BackgroundWorker(context: Context, params: WorkerParameters) :
     engine?.destroy()
     engine = null
     flutterApi = null
+    itemsApi = null
     notificationManager.cancel(NOTIFICATION_ID)
     FlutterEngineCache.getInstance().remove(BackgroundWorkerApiImpl.ENGINE_CACHE_KEY)
     activeWorker.compareAndSet(this, null)
+    if (!isStopped) {
+      val isOlderItemsRunNext = needsOlderItemsRun && BackgroundWorkerApiImpl.isPluggedIn(ctx)
+      if (needsOlderItemsRun) {
+        BackgroundWorkerApiImpl.enqueueOlderItemsWorker(ctx)
+      }
+      if (needsFollowingRun && !isOlderItemsRunNext) {
+        val isBackgroundWork = !isOlderItemsWorker && !tags.contains(BackgroundWorkerApiImpl.RETRY_TAG)
+        BackgroundWorkerApiImpl.enqueueBackgroundWorker(ctx, isAppended = isBackgroundWork)
+      }
+    }
     waitForForegroundPromotion()
     completionHandler.set(success)
   }

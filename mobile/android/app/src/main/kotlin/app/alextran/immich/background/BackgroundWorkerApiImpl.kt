@@ -1,6 +1,9 @@
 package app.alextran.immich.background
 
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.provider.MediaStore
 import android.util.Log
 import androidx.work.BackoffPolicy
@@ -40,6 +43,7 @@ class BackgroundWorkerApiImpl(context: Context) : BackgroundWorkerFgHostApi {
       cancelUniqueWork(BACKGROUND_WORKER_NAME)
       cancelUniqueWork(RETRY_WORKER_NAME)
       cancelUniqueWork(PERIODIC_WORKER_NAME)
+      cancelUniqueWork(OLDER_ITEMS_WORKER_NAME)
     }
     Log.i(TAG, "Cancelled background upload tasks")
   }
@@ -56,6 +60,8 @@ class BackgroundWorkerApiImpl(context: Context) : BackgroundWorkerFgHostApi {
     private const val PERIODIC_WORKER_NAME = "immich/PeriodicBackgroundWorkerV1"
     const val ENGINE_CACHE_KEY = "immich::background_worker::engine"
     const val RETRY_TAG = "immich/retryWhenConnected"
+    private const val OLDER_ITEMS_WORKER_NAME = "immich/OlderItemsWorkerV1"
+    const val OLDER_ITEMS_TAG = "immich/embedOlderItems"
 
 
     fun enqueueMediaObserver(ctx: Context) {
@@ -103,14 +109,19 @@ class BackgroundWorkerApiImpl(context: Context) : BackgroundWorkerFgHostApi {
       Log.i(TAG, "Enqueued periodic background worker with name: $PERIODIC_WORKER_NAME")
     }
 
-    fun enqueueBackgroundWorker(ctx: Context) {
+    fun enqueueBackgroundWorker(ctx: Context, isAppended: Boolean = false) {
+      BackgroundWorker.onRunRequested()
       val constraints = Constraints.Builder().setRequiresBatteryNotLow(true).build()
       val work = OneTimeWorkRequestBuilder<BackgroundWorker>()
         .setConstraints(constraints)
         .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
         .build()
       WorkManager.getInstance(ctx)
-        .enqueueUniqueWork(BACKGROUND_WORKER_NAME, ExistingWorkPolicy.KEEP, work)
+        .enqueueUniqueWork(
+          BACKGROUND_WORKER_NAME,
+          if (isAppended) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,
+          work,
+        )
 
       Log.i(TAG, "Enqueued background worker with name: $BACKGROUND_WORKER_NAME")
     }
@@ -133,6 +144,36 @@ class BackgroundWorkerApiImpl(context: Context) : BackgroundWorkerFgHostApi {
       Log.i(TAG, "Enqueued background worker to run once connected")
     }
 
+    fun isPluggedIn(ctx: Context): Boolean {
+      val battery = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+      return (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+    }
+
+    fun enqueueOlderItemsWorker(ctx: Context) {
+      val isAppended = BackgroundWorker.isOlderItemsWorkerRunning()
+      if (!isAppended && BackgroundWorker.deferOlderItemsRun()) {
+        return
+      }
+
+      val isPluggedIn = isPluggedIn(ctx)
+      val constraints = Constraints.Builder().setRequiresCharging(!isPluggedIn).build()
+      val work = OneTimeWorkRequestBuilder<BackgroundWorker>()
+        .setConstraints(constraints)
+        .addTag(OLDER_ITEMS_TAG)
+        .build()
+      val policy = when {
+        isAppended -> ExistingWorkPolicy.APPEND_OR_REPLACE
+        isPluggedIn -> ExistingWorkPolicy.REPLACE
+        else -> ExistingWorkPolicy.KEEP
+      }
+      WorkManager.getInstance(ctx).enqueueUniqueWork(OLDER_ITEMS_WORKER_NAME, policy, work)
+      if (isPluggedIn) {
+        BackgroundWorker.onOlderItemsWorkerEnqueued()
+      }
+
+      Log.i(TAG, "Enqueued older items worker, plugged in: $isPluggedIn, policy: $policy")
+    }
+
     fun isBackgroundWorkerRunning(): Boolean {
       // Easier to check if the engine is cached as we always cache the engine when starting the worker
       // and remove it when the worker is finished
@@ -142,6 +183,7 @@ class BackgroundWorkerApiImpl(context: Context) : BackgroundWorkerFgHostApi {
     fun cancelBackgroundWorker(ctx: Context) {
       WorkManager.getInstance(ctx).cancelUniqueWork(BACKGROUND_WORKER_NAME)
       WorkManager.getInstance(ctx).cancelUniqueWork(RETRY_WORKER_NAME)
+      WorkManager.getInstance(ctx).cancelUniqueWork(OLDER_ITEMS_WORKER_NAME)
       FlutterEngineCache.getInstance().remove(ENGINE_CACHE_KEY)
 
       Log.i(TAG, "Cancelled background upload task")

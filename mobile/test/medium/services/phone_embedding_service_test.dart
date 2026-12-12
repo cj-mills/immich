@@ -44,6 +44,8 @@ void main() {
   late List<String> embedded;
   late Exception? failure;
   late Completer<void> cancellation;
+  late bool isPluggedIn;
+  late int? unplugAfter;
   late PhoneEmbeddingService sut;
   late SearchService searchService;
   late String owner;
@@ -56,17 +58,28 @@ void main() {
     embedded = [];
     failure = null;
     cancellation = Completer<void>();
-    sut = PhoneEmbeddingService(store, (item) async {
-      embedded.add(item.id);
-      if (failure != null) {
-        throw failure!;
-      }
-      final vector = imageVectors[item.id];
-      if (vector == null) {
-        throw const UnreadableItemException('not an image');
-      }
-      return Float32List.fromList(vector);
-    }, cancellation: cancellation);
+    isPluggedIn = true;
+    unplugAfter = null;
+    sut = PhoneEmbeddingService(
+      store,
+      (item) async {
+        embedded.add(item.id);
+        if (embedded.length == unplugAfter) {
+          isPluggedIn = false;
+        }
+        if (failure != null) {
+          throw failure!;
+        }
+        final vector = imageVectors[item.id];
+        if (vector == null) {
+          throw const UnreadableItemException('not an image');
+        }
+        return Float32List.fromList(vector);
+      },
+      isPluggedIn: () async => isPluggedIn,
+      now: () => DateTime(2026, 12, 12, 9),
+      cancellation: cancellation,
+    );
     searchService = SearchService(
       MockSearchApiRepository(),
       store,
@@ -277,6 +290,62 @@ void main() {
     await sut.embedPhoneOnlyItems();
 
     expect(embedded, isEmpty);
+  });
+
+  test('unplugged, embeds only the items of the last 24 hours', () async {
+    final old = await newPhoneItem(
+      [1, 0, 0],
+      createdAt: DateTime(2026, 12, 11, 8),
+      updatedAt: DateTime(2026, 12, 11, 8),
+    );
+    final taken = await newPhoneItem([1, 0, 0], createdAt: DateTime(2026, 12, 11, 10));
+    final saved = await newPhoneItem([1, 0, 0], createdAt: DateTime(2019, 5, 1), updatedAt: DateTime(2026, 12, 12, 8));
+    isPluggedIn = false;
+
+    await sut.embedPhoneOnlyItems();
+
+    expect(embedded, [taken, saved]);
+
+    isPluggedIn = true;
+    await sut.embedPhoneOnlyItems();
+
+    expect(embedded, [taken, saved, old]);
+  });
+
+  test('stops the older items when the phone is unplugged, and still embeds a new one', () async {
+    final taken = await newPhoneItem([1, 0, 0], createdAt: DateTime(2026, 12, 12, 8));
+    final old = [
+      for (var day = 9; day >= 1; day--)
+        await newPhoneItem([1, 0, 0], createdAt: DateTime(2026, 11, day), updatedAt: DateTime(2026, 11, day)),
+    ];
+    final saved = await newPhoneItem([1, 0, 0], createdAt: DateTime(2019, 5, 1), updatedAt: DateTime(2026, 12, 12, 8));
+    unplugAfter = 3;
+
+    await sut.embedPhoneOnlyItems();
+
+    expect(embedded, [taken, old[0], old[1], saved]);
+  });
+
+  test('says whether phone-only items are left without a vector', () async {
+    await newPhoneItem([1, 0, 0], createdAt: DateTime(2026, 11, 1), updatedAt: DateTime(2026, 11, 1));
+    isPluggedIn = false;
+
+    expect(await sut.embedPhoneOnlyItems(), isTrue);
+
+    isPluggedIn = true;
+
+    expect(await sut.embedPhoneOnlyItems(), isFalse);
+  });
+
+  test('says items are left when it is cancelled, and none when it fails', () async {
+    await newPhoneItem([1, 0, 0]);
+    failure = Exception('no model file');
+
+    expect(await sut.embedPhoneOnlyItems(), isFalse);
+
+    cancellation.complete();
+
+    expect(await sut.embedPhoneOnlyItems(), isTrue);
   });
 
   test('an item deleted from the phone is no longer found', () async {

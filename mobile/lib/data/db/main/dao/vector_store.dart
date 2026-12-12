@@ -144,8 +144,9 @@ class VectorStoreRepository extends DatabaseAccessor<Drift> with $VectorStoreRep
   }
 
   /// The phone-only items that have no image-only vector, or one made before the item's file last
-  /// changed, the most recent first, at most [limit] of them.
-  Future<List<LocalAsset>> phoneOnlyItemsWithoutVector({required int limit}) {
+  /// changed, the most recent first, at most [limit] of them. With [since], only the items made or
+  /// changed at or after it.
+  Future<List<LocalAsset>> phoneOnlyItemsWithoutVector({required int limit, DateTime? since}) {
     final file = _db.localAssetEntity;
     final hasVector = existsQuery(
       _db.imageOnlyVectorEntity.selectOnly()
@@ -155,8 +156,12 @@ class VectorStoreRepository extends DatabaseAccessor<Drift> with $VectorStoreRep
               _db.imageOnlyVectorEntity.fileUpdatedAt.equalsExp(file.updatedAt),
         ),
     );
+    var waiting = hasVector.not() & _replaced.not();
+    if (since != null) {
+      waiting &= file.createdAt.isBiggerOrEqualValue(since) | file.updatedAt.isBiggerOrEqualValue(since);
+    }
     final query = file.select()
-      ..where((_) => hasVector.not() & _replaced.not())
+      ..where((_) => waiting)
       ..orderBy([(row) => OrderingTerm.desc(row.createdAt), (row) => OrderingTerm.desc(row.id)])
       ..limit(limit);
 

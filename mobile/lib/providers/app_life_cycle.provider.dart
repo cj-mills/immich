@@ -232,6 +232,7 @@ class AppLifeCycleNotifier extends StateNotifier<AppLifeCycleEnum> {
 
   Future<void> _performPause() {
     unawaited(_ref.read(backgroundSyncProvider).cancelEmbedding());
+    unawaited(_ref.read(embedderApiProvider).embedOlderItemsWhenPluggedIn().catchError((_) {}));
 
     if (_ref.read(authProvider).isAuthenticated) {
       _ref.read(backupProvider.notifier).stopForegroundBackup(reason: "the app being sent to the background");
