@@ -23,6 +23,7 @@ const _message = 'A new caption is on its way';
 
 void main() {
   final item = RemoteAssetFactory.create();
+  final other = RemoteAssetFactory.create();
   late MockActionService actionService;
   late StreamController<CaptionMark?> marks;
 
@@ -35,8 +36,10 @@ void main() {
     unawaited(marks.close());
   });
 
-  Future<void> pump(WidgetTester tester, CaptionMark? mark) async {
+  Future<void> pump(WidgetTester tester, CaptionMark? mark, {ValueNotifier<String>? shown}) async {
     late WidgetRef ref;
+    final shownItem = shown ?? ValueNotifier(item.id);
+    addTearDown(shownItem.dispose);
     final assetService = MockAssetService();
     when(() => assetService.watchAsset(item)).thenAnswer((_) => const Stream.empty());
     marks.add(mark);
@@ -44,7 +47,10 @@ void main() {
       Consumer(
         builder: (context, widgetRef, _) {
           ref = widgetRef;
-          return NewCaptionRequest(assetId: item.id);
+          return ValueListenableBuilder(
+            valueListenable: shownItem,
+            builder: (_, id, _) => NewCaptionRequest(assetId: id),
+          );
         },
       ),
       overrides: [
@@ -52,6 +58,7 @@ void main() {
         assetServiceProvider.overrideWithValue(assetService),
         foregroundUploadServiceProvider.overrideWithValue(MockForegroundUploadService()),
         captionMarkProvider(item.id).overrideWith((ref) => marks.stream),
+        captionMarkProvider(other.id).overrideWith((ref) => Stream.value((edited: true, newCaptionRequested: false))),
       ],
     );
     ref.read(assetViewerProvider.notifier).setAsset(item);
@@ -88,6 +95,81 @@ void main() {
 
     verify(() => actionService.requestNewCaption(item.id)).called(1);
     expect(find.byType(Dialog), findsNothing);
+  });
+
+  testWidgets('shows it is working, and sends nothing on a second tap, while the request is on its way', (
+    tester,
+  ) async {
+    final answer = Completer<void>();
+    when(() => actionService.requestNewCaption(item.id)).thenAnswer((_) => answer.future);
+    await pump(tester, (edited: true, newCaptionRequested: false));
+
+    await tester.tap(find.text(_button));
+    await tester.pump();
+    await tester.tap(find.text(_button));
+    await tester.pump();
+
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    verify(() => actionService.requestNewCaption(item.id)).called(1);
+
+    answer.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
+  testWidgets('shows one error and brings the button back when a request tapped several times fails', (tester) async {
+    final answer = Completer<void>();
+    when(() => actionService.requestNewCaption(item.id)).thenAnswer((_) => answer.future);
+    await pump(tester, (edited: true, newCaptionRequested: false));
+
+    await tester.tap(find.text(_button));
+    await tester.pump();
+    await tester.tap(find.text(_button));
+    await tester.tap(find.text(_button));
+    answer.completeError(Exception('unreachable'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Error occurred'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    await tester.tap(find.text(_button));
+    await tester.pump();
+    verify(() => actionService.requestNewCaption(item.id)).called(2);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+  });
+
+  testWidgets('sends one request for taps that land before the button has shown it is working', (tester) async {
+    final answer = Completer<void>();
+    when(() => actionService.requestNewCaption(item.id)).thenAnswer((_) => answer.future);
+    await pump(tester, (edited: true, newCaptionRequested: false));
+
+    await tester.tap(find.text(_button));
+    await tester.tap(find.text(_button));
+    await tester.pump();
+
+    verify(() => actionService.requestNewCaption(item.id)).called(1);
+    answer.complete();
+    await tester.pump();
+  });
+
+  testWidgets('does not show another item as working while a request is on its way', (tester) async {
+    final answer = Completer<void>();
+    final shown = ValueNotifier(item.id);
+    when(() => actionService.requestNewCaption(item.id)).thenAnswer((_) => answer.future);
+    await pump(tester, (edited: true, newCaptionRequested: false), shown: shown);
+
+    await tester.tap(find.text(_button));
+    await tester.pump();
+    shown.value = other.id;
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text(_button), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    answer.complete();
+    await tester.pump();
   });
 
   testWidgets('shows the message in place of the button once a new caption is requested', (tester) async {
