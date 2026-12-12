@@ -1,12 +1,16 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:immich_mobile/data/db/main/dao/person.dart';
 import 'package:immich_mobile/data/db/main/dao/vector_store.dart';
+import 'package:immich_mobile/data/db/main/table/local/asset.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/domain/models/person.model.dart';
 import 'package:immich_mobile/domain/services/search.service.dart';
 import 'package:immich_mobile/infrastructure/repositories/search_api.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/sync_stream.repository.dart';
 import 'package:immich_mobile/models/search/search_filter.model.dart';
+import 'package:immich_mobile/utils/option.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:openapi/api.dart' hide AssetVisibility, SearchFilter;
 
@@ -23,11 +27,12 @@ SearchFilter _filter({
   AssetType mediaType = AssetType.other,
   DateTime? takenAfter,
   DateTime? takenBefore,
+  Set<String> people = const {},
 }) => SearchFilter(
   context: context,
   assetId: assetId,
   filename: filename,
-  people: const {},
+  people: {for (final id in people) Person(id: id, name: '')},
   location: const SearchLocationFilter(),
   camera: const SearchCameraFilter(),
   date: SearchDateFilter(takenAfter: takenAfter, takenBefore: takenBefore),
@@ -51,7 +56,7 @@ void main() {
     server = MockSearchApiRepository();
     embedded = [];
     textVectors = {};
-    sut = SearchService(server, VectorStoreRepository(ctx.db), (text) async {
+    sut = SearchService(server, VectorStoreRepository(ctx.db), PeopleDatabaseRepository(ctx.db), (text) async {
       embedded.add(text);
       final vector = textVectors[text];
       if (vector == null) {
@@ -205,6 +210,150 @@ void main() {
     await newItem([1, 0, 0]);
 
     expect(await sut.search(_filter(context: 'no vector for this'), 1), isNull);
+  });
+
+  test('keeps a search by description to the items that show the filter\'s person', () async {
+    final ada = (await ctx.newPerson(ownerId: owner, name: 'Ada')).id;
+    final alan = (await ctx.newPerson(ownerId: owner, name: 'Alan')).id;
+    final nearest = await newItem([1, 0, 0]);
+    final ofAda = await newItem([0.8, 0.6, 0]);
+    final ofBoth = await newItem([0.6, 0.8, 0]);
+    final ofAlan = await newItem([0, 0, 1]);
+    await ctx.newFace(assetId: ofAda, personId: ada);
+    await ctx.newFace(assetId: ofBoth, personId: ada);
+    await ctx.newFace(assetId: ofBoth, personId: ada);
+    await ctx.newFace(assetId: ofBoth, personId: alan);
+    await ctx.newFace(assetId: ofAlan, personId: alan);
+    searchTextEmbedsAs('at the zoo', [1, 0, 0]);
+
+    expect(await search(_filter(context: 'at the zoo')), [nearest, ofAda, ofBoth, ofAlan]);
+    expect(await search(_filter(context: 'at the zoo', people: {ada})), [ofAda, ofBoth]);
+    expect(await search(_filter(context: 'at the zoo', people: {ada, alan})), [ofBoth]);
+    verifyZeroInteractions(server);
+  });
+
+  test('finds a phone-only item under a person only once its backed-up copy shows that person', () async {
+    final ada = (await ctx.newPerson(ownerId: owner, name: 'Ada')).id;
+    final backedUp = await newItem(null, checksum: 'backed-up');
+    await ctx.newFace(assetId: backedUp, personId: ada);
+    final tagged = await ctx.newLocalAsset(checksum: 'backed-up');
+    final leftOut = await ctx.newLocalAsset(checksumOption: const Option.none());
+    final store = VectorStoreRepository(ctx.db);
+    await store.putImageOnlyVector(tagged.toDto(), Float32List.fromList([1, 0, 0]));
+    await store.putImageOnlyVector(leftOut.toDto(), Float32List.fromList([1, 0, 0]));
+    searchTextEmbedsAs('at the zoo', [1, 0, 0]);
+
+    final result = await sut.search(_filter(context: 'at the zoo', people: {ada}), 1);
+
+    expect(result!.assets.map((asset) => (asset as LocalAsset).id), [tagged.id]);
+  });
+
+  test('lists the items that show the filter\'s person, newest first, when there is no search text', () async {
+    final ada = (await ctx.newPerson(ownerId: owner, name: 'Ada')).id;
+    final older = await newItem([1, 0, 0], createdAt: DateTime(2026, 6, 1), checksum: 'on-the-phone');
+    final newer = await newItem(null, createdAt: DateTime(2026, 7, 1));
+    final video = await newItem([1, 0, 0], createdAt: DateTime(2026, 8, 1), type: AssetType.video);
+    final trashed = await newItem([1, 0, 0], deletedAt: DateTime(2026, 12, 1));
+    await newItem([1, 0, 0], createdAt: DateTime(2026, 9, 1));
+    for (final item in [older, newer, video, trashed]) {
+      await ctx.newFace(assetId: item, personId: ada);
+    }
+    await ctx.newLocalAsset(checksum: 'on-the-phone');
+
+    final result = await sut.search(_filter(people: {ada}), 1);
+
+    expect(result!.assets.map((asset) => (asset as RemoteAsset).id), [video, newer, older]);
+    expect(result.assets.last.localId, isNotNull);
+    expect(result.nextPage, isNull);
+    expect(await search(_filter(people: {ada}, mediaType: AssetType.image)), [newer, older]);
+    verifyZeroInteractions(server);
+    expect(embedded, isEmpty);
+  });
+
+  group('the people a typed text names', () {
+    Future<String> newPersonShown(String name, {int times = 1, bool isHidden = false, DateTime? deletedAt}) async {
+      final person = await ctx.newPerson(ownerId: owner, name: name, isHidden: isHidden);
+      for (var i = 0; i < times; i++) {
+        await ctx.newFace(
+          assetId: await newItem(null, deletedAt: deletedAt),
+          personId: person.id,
+        );
+      }
+      return person.id;
+    }
+
+    Future<List<String>> named(String text) async => [for (final person in await sut.peopleNamed(text)) person.id];
+
+    test('are those whose name, or a word of it, starts with the text, whatever its case and accents', () async {
+      final ada = await newPersonShown('Ada Byron');
+      final chloe = await newPersonShown('Chloé');
+      await newPersonShown('Nevada');
+
+      expect(await named('ad'), [ada]);
+      expect(await named(' ADA '), [ada]);
+      expect(await named('ada by'), [ada]);
+      expect(await named('byron'), [ada]);
+      expect(await named('chloe'), [chloe]);
+      expect(await named('ada byron at the zoo'), [ada]);
+      expect(await named('snake'), isEmpty);
+    });
+
+    test('are those whose first name is among the words of a longer text', () async {
+      final ada = await newPersonShown('Ada Byron');
+      await newPersonShown('Mary Lee');
+
+      expect(await named('ada at the zoo'), [ada]);
+      expect(await named('the zoo with Ada'), [ada]);
+      expect(await named('an armada at the zoo'), isEmpty);
+      expect(await named('lee at the zoo'), isEmpty);
+    });
+
+    test('are none until two letters are typed', () async {
+      await newPersonShown('Ada');
+
+      expect(await named(''), isEmpty);
+      expect(await named('e'), isEmpty);
+    });
+
+    test('leave out face groups with no name, hidden people and people with no item to show', () async {
+      await newPersonShown('', times: 5);
+      await newPersonShown('Adam', isHidden: true);
+      await newPersonShown('Adele', deletedAt: DateTime(2026, 12, 1));
+      await ctx.newPerson(ownerId: owner, name: 'Adrian');
+      final ada = await newPersonShown('Ada');
+
+      expect(await named('ad'), [ada]);
+    });
+
+    test('come with a name that starts with the text first, then the person with most faces, three at most', () async {
+      final once = await newPersonShown('Ada A');
+      final thrice = await newPersonShown('Ada B', times: 3);
+      final twice = await newPersonShown('Ada C', times: 2);
+      await newPersonShown('Ada D');
+
+      expect((await named('ada')).take(2), [thrice, twice]);
+      expect(await named('ada'), hasLength(3));
+      expect((await named('ada a')).first, once);
+    });
+
+    test('ask the server nothing and embed nothing', () async {
+      await newPersonShown('Ada');
+
+      await named('ada');
+
+      verifyZeroInteractions(server);
+      expect(embedded, isEmpty);
+    });
+  });
+
+  test('asks the server for people with a filter the phone cannot keep to', () async {
+    final ada = (await ctx.newPerson(ownerId: owner, name: 'Ada')).id;
+    when(() => server.search(any(), any())).thenAnswer((_) async => null);
+    final inParis = _filter(people: {ada}).copyWith(location: const SearchLocationFilter(city: 'Paris'));
+
+    await sut.search(inParis, 1);
+
+    verify(() => server.search(inParis, 1)).called(1);
   });
 
   test('still asks the server when there is no search text to embed', () async {

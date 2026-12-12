@@ -17,6 +17,7 @@ final searchServiceProvider = Provider((ref) {
   return SearchService(
     ref.watch(searchApiRepositoryProvider),
     ref.watch(driftProvider).vectorStoreRepository,
+    ref.watch(driftProvider).peopleDatabaseRepository,
     (text) async => Float32List.fromList(await embedder.embedText(text)),
   );
 });

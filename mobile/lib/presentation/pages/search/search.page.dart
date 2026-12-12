@@ -16,11 +16,13 @@ import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/presentation/pages/search/paginated_search.provider.dart';
 import 'package:immich_mobile/presentation/widgets/bottom_sheet/general_bottom_sheet.widget.dart';
+import 'package:immich_mobile/presentation/widgets/images/remote_image_provider.dart';
 import 'package:immich_mobile/presentation/widgets/search/quick_date_picker.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/timeline.widget.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/search/search_input_focus.provider.dart';
 import 'package:immich_mobile/routing/router.dart';
+import 'package:immich_mobile/utils/image_url_builder.dart';
 import 'package:immich_mobile/widgets/common/feature_check.dart';
 import 'package:immich_mobile/widgets/common/search_field.dart';
 import 'package:immich_mobile/widgets/common/tag_picker.dart';
@@ -705,12 +707,43 @@ class SearchPage extends HookConsumerWidget {
               ),
             ),
           ),
+          _PeopleNamed(typed: textSearchController),
           if (filter.value.isEmpty)
             const _SearchSuggestions()
           else
             _SearchResultGrid(onScrollEnd: () => loadMoreSearchResults()),
         ],
       ),
+    );
+  }
+}
+
+class _PeopleNamed extends HookConsumerWidget {
+  final TextEditingController typed;
+
+  const _PeopleNamed({required this.typed});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final text = useValueListenable(typed).text;
+    final named = useRef(const <Person>[]);
+    final people = named.value = ref.watch(peopleNamedProvider(text)).valueOrNull ?? named.value;
+
+    return SliverList.list(
+      children: [
+        for (final person in people)
+          ListTile(
+            key: ValueKey(person.id),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            leading: CircleAvatar(
+              backgroundImage: RemoteImageProvider(url: getFaceThumbnailUrl(person.id, updatedAt: person.updatedAt)),
+              onBackgroundImageError: (_, _) {},
+            ),
+            title: Text(person.name, style: context.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w500)),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => unawaited(context.pushRoute(PersonRoute(person: person))),
+          ),
+      ],
     );
   }
 }

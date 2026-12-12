@@ -47,36 +47,19 @@ class VectorStoreRepository extends DatabaseAccessor<Drift> with $VectorStoreRep
   /// How many items have a combined vector.
   Future<int> count() => _db.combinedVectorEntity.count().getSingle();
 
-  /// The items whose vectors are nearest [query], nearest first, [limit] of them after the first
-  /// [offset]. A backed-up item is ranked by its combined vector and a phone-only item by the
-  /// image-only vector the phone made. Items in the trash are left out, as are those of another
-  /// [visibility] and those outside [type], [favorite], [takenAfter] and [takenBefore] where given;
-  /// phone-only items are in no archive. Each backed-up item names the phone's own file when the
-  /// phone holds one.
+  /// The items among [among] whose vectors are nearest [query], nearest first, [limit] of them
+  /// after the first [offset]. A backed-up item is ranked by its combined vector and a phone-only
+  /// item by the image-only vector the phone made. Phone-only items are in no archive, and one is
+  /// among the items that show people only as the file of a backed-up item that shows them. Each
+  /// backed-up item names the phone's own file when the phone holds one.
   Future<List<BaseAsset>> nearest(
     Float32List query, {
-    required AssetVisibility visibility,
-    AssetType? type,
-    bool favorite = false,
-    DateTime? takenAfter,
-    DateTime? takenBefore,
+    required SearchedItems among,
     required int offset,
     required int limit,
   }) async {
     final asset = _db.remoteAssetEntity;
-    var searched = asset.deletedAt.isNull() & asset.visibility.equalsValue(visibility);
-    if (type != null) {
-      searched &= asset.type.equalsValue(type);
-    }
-    if (favorite) {
-      searched &= asset.isFavorite.equals(true);
-    }
-    if (takenAfter != null) {
-      searched &= asset.createdAt.isBiggerOrEqualValue(takenAfter);
-    }
-    if (takenBefore != null) {
-      searched &= asset.createdAt.isSmallerOrEqualValue(takenBefore);
-    }
+    final searched = _isAmong(among);
 
     final combined = _db.combinedVectorEntity.selectOnly()
       ..addColumns([_db.combinedVectorEntity.assetId, _db.combinedVectorEntity.vector])
@@ -92,19 +75,26 @@ class VectorStoreRepository extends DatabaseAccessor<Drift> with $VectorStoreRep
     }
 
     final file = _db.localAssetEntity;
-    if (visibility == AssetVisibility.timeline) {
+    if (among.visibility == AssetVisibility.timeline) {
       var phoneOnly = _replaced.not();
-      if (type != null) {
-        phoneOnly &= file.type.equalsValue(type);
+      if (among.people.isNotEmpty) {
+        phoneOnly &= existsQuery(
+          asset.selectOnly()
+            ..addColumns([asset.id])
+            ..where(asset.checksum.equalsExp(file.checksum) & searched),
+        );
       }
-      if (favorite) {
+      if (among.type != null) {
+        phoneOnly &= file.type.equalsValue(among.type);
+      }
+      if (among.favorite) {
         phoneOnly &= file.isFavorite.equals(true);
       }
-      if (takenAfter != null) {
-        phoneOnly &= file.createdAt.isBiggerOrEqualValue(takenAfter);
+      if (among.takenAfter != null) {
+        phoneOnly &= file.createdAt.isBiggerOrEqualValue(among.takenAfter!);
       }
-      if (takenBefore != null) {
-        phoneOnly &= file.createdAt.isSmallerOrEqualValue(takenBefore);
+      if (among.takenBefore != null) {
+        phoneOnly &= file.createdAt.isSmallerOrEqualValue(among.takenBefore!);
       }
 
       final imageOnly = _db.imageOnlyVectorEntity.selectOnly()
@@ -131,20 +121,7 @@ class VectorStoreRepository extends DatabaseAccessor<Drift> with $VectorStoreRep
         if (item.phoneOnly) item.id,
     ];
 
-    final backedUp = <String, BaseAsset>{};
-    if (backedUpIds.isNotEmpty) {
-      final localId = subqueryExpression<String>(
-        file.selectOnly()
-          ..addColumns([file.id])
-          ..where(file.checksum.equalsExp(asset.checksum))
-          ..limit(1),
-      );
-      final items = asset.select().addColumns([localId])..where(asset.id.isIn(backedUpIds));
-      for (final row in await items.get()) {
-        final item = row.readTable(asset);
-        backedUp[item.id] = item.toDto(localId: row.read(localId));
-      }
-    }
+    final backedUp = await _backedUp(backedUpIds);
 
     final onPhone = <String, BaseAsset>{};
     if (phoneOnlyIds.isNotEmpty) {
@@ -162,6 +139,22 @@ class VectorStoreRepository extends DatabaseAccessor<Drift> with $VectorStoreRep
     }
 
     return [for (final item in page) ?(item.phoneOnly ? onPhone : backedUp)[item.id]];
+  }
+
+  /// The backed-up items among [among], newest first, [limit] of them after the first [offset],
+  /// whether or not the store holds a vector for them. Each item names the phone's own file when
+  /// the phone holds one.
+  Future<List<BaseAsset>> newest({required SearchedItems among, required int offset, required int limit}) async {
+    final asset = _db.remoteAssetEntity;
+    final page = asset.selectOnly()
+      ..addColumns([asset.id])
+      ..where(_isAmong(among))
+      ..orderBy([OrderingTerm.desc(asset.createdAt), OrderingTerm.desc(asset.id)])
+      ..limit(limit, offset: offset);
+    final ids = await page.map((row) => row.read(asset.id)!).get();
+    final items = await _backedUp(ids);
+
+    return [for (final id in ids) ?items[id]];
   }
 
   /// The phone-only items that have no image-only vector, or one made before the item's file last
@@ -214,6 +207,58 @@ class VectorStoreRepository extends DatabaseAccessor<Drift> with $VectorStoreRep
     return (_db.imageOnlyVectorEntity.delete()..where((row) => row.assetId.isInQuery(replaced))).go();
   }
 
+  Expression<bool> _isAmong(SearchedItems among) {
+    final asset = _db.remoteAssetEntity;
+    var isAmong = asset.deletedAt.isNull() & asset.visibility.equalsValue(among.visibility);
+    if (among.type != null) {
+      isAmong &= asset.type.equalsValue(among.type);
+    }
+    if (among.favorite) {
+      isAmong &= asset.isFavorite.equals(true);
+    }
+    if (among.takenAfter != null) {
+      isAmong &= asset.createdAt.isBiggerOrEqualValue(among.takenAfter!);
+    }
+    if (among.takenBefore != null) {
+      isAmong &= asset.createdAt.isSmallerOrEqualValue(among.takenBefore!);
+    }
+    final face = _db.assetFaceEntity;
+    for (final personId in among.people) {
+      isAmong &= existsQuery(
+        face.selectOnly()
+          ..addColumns([face.id])
+          ..where(
+            face.assetId.equalsExp(asset.id) &
+                face.personId.equals(personId) &
+                face.isVisible.equals(true) &
+                face.deletedAt.isNull(),
+          ),
+      );
+    }
+    return isAmong;
+  }
+
+  Future<Map<String, BaseAsset>> _backedUp(List<String> ids) async {
+    final backedUp = <String, BaseAsset>{};
+    if (ids.isEmpty) {
+      return backedUp;
+    }
+    final asset = _db.remoteAssetEntity;
+    final file = _db.localAssetEntity;
+    final localId = subqueryExpression<String>(
+      file.selectOnly()
+        ..addColumns([file.id])
+        ..where(file.checksum.equalsExp(asset.checksum))
+        ..limit(1),
+    );
+    final items = asset.select().addColumns([localId])..where(asset.id.isIn(ids));
+    for (final row in await items.get()) {
+      final item = row.readTable(asset);
+      backedUp[item.id] = item.toDto(localId: row.read(localId));
+    }
+    return backedUp;
+  }
+
   Expression<bool> get _replaced {
     final asset = _db.remoteAssetEntity;
     return existsQuery(
@@ -225,6 +270,27 @@ class VectorStoreRepository extends DatabaseAccessor<Drift> with $VectorStoreRep
         ..where(asset.checksum.equalsExp(_db.localAssetEntity.checksum) & asset.deletedAt.isNull()),
     );
   }
+}
+
+/// The items a search is kept to: those outside the trash, of [visibility], and of [type],
+/// [favorite], taken at or after [takenAfter] and at or before [takenBefore] where given, that
+/// show every person whose id is in [people].
+class SearchedItems {
+  final AssetVisibility visibility;
+  final AssetType? type;
+  final bool favorite;
+  final DateTime? takenAfter;
+  final DateTime? takenBefore;
+  final Set<String> people;
+
+  const SearchedItems({
+    required this.visibility,
+    this.type,
+    this.favorite = false,
+    this.takenAfter,
+    this.takenBefore,
+    this.people = const {},
+  });
 }
 
 typedef _Ranked = ({String id, double score, bool phoneOnly});

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/domain/models/person.model.dart';
 import 'package:immich_mobile/domain/services/search.service.dart';
 import 'package:immich_mobile/infrastructure/repositories/remote_asset.repository.dart';
 import 'package:immich_mobile/models/search/search_filter.model.dart';
@@ -24,6 +25,10 @@ class SearchFilterProvider extends Notifier<SearchFilter?> {
     state = null;
   }
 }
+
+final peopleNamedProvider = FutureProvider.autoDispose.family<List<Person>, String>(
+  (ref, text) => ref.watch(searchServiceProvider).peopleNamed(text),
+);
 
 class SearchState {
   final List<BaseAsset> assets;

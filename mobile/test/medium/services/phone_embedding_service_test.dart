@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:immich_mobile/data/db/main/dao/person.dart';
 import 'package:immich_mobile/data/db/main/dao/vector_store.dart';
 import 'package:immich_mobile/data/db/main/table/local/asset.drift.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
@@ -83,6 +84,7 @@ void main() {
     searchService = SearchService(
       MockSearchApiRepository(),
       store,
+      PeopleDatabaseRepository(ctx.db),
       (text) async => Float32List.fromList(const [1, 0, 0]),
     );
     owner = (await ctx.newUser()).id;
