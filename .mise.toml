@@ -1,0 +1,13 @@
+[settings]
+disable_tools = [
+  "ruby",
+  "github:CQLabs/homebrew-dcm",
+  "terragrunt",
+  "opentofu",
+  "github:extism/cli",
+  "github:webassembly/binaryen",
+  "github:extism/js-pdk",
+  "restic",
+  "github:jellyfin/jellyfin-ffmpeg",
+  "npm:oazapfts",
+]
