@@ -4,6 +4,10 @@ const String kMobileMetadataKey = "mobile-app";
 const String kCombinedVectorMetadataKey = "combined-vector";
 const String kNewCaptionMetadataKey = "new-caption-requested";
 
+const String kModelFileName = "embeddinggemma-2-740m.litertlm";
+const String kModelFileChecksum = "e7a8a2204b91e0f96e92960e84a09a89212e1633dcb7575a9bf3378b4df77f4c";
+const int kModelFilePort = 2284;
+
 // Number of log entries to retain on app start
 const int kLogTruncateLimit = 2000;
 

@@ -11,6 +11,7 @@ import 'package:immich_mobile/infrastructure/repositories/sync_api.repository.da
 import 'package:immich_mobile/providers/api.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/cancel.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
+import 'package:immich_mobile/providers/infrastructure/model_file.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/platform.provider.dart';
 import 'package:immich_mobile/repositories/asset_media.repository.dart';
 import 'package:immich_mobile/repositories/permission.repository.dart';
@@ -59,9 +60,11 @@ const _kUnreadableItemCode = 'unreadable-item';
 
 final phoneEmbeddingServiceProvider = Provider((ref) {
   final embedder = ref.watch(embedderApiProvider);
+  final modelFile = ref.watch(modelFileServiceProvider);
   return PhoneEmbeddingService(
     ref.watch(driftProvider).vectorStoreRepository,
     (item) async {
+      await modelFile.requireInPlace();
       try {
         return Float32List.fromList(await embedder.embedItem(item.id, item.type == AssetType.video));
       } on PlatformException catch (error) {

@@ -5,9 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/person.model.dart';
+import 'package:immich_mobile/domain/services/model_file.service.dart';
 import 'package:immich_mobile/platform/remote_image_api.g.dart';
 import 'package:immich_mobile/presentation/pages/search/paginated_search.provider.dart';
 import 'package:immich_mobile/presentation/pages/search/search.page.dart';
+import 'package:immich_mobile/providers/infrastructure/model_file.provider.dart';
 import 'package:immich_mobile/providers/server_info.provider.dart';
 
 import '../../unit/presentation/presentation_context.dart';
@@ -17,6 +19,15 @@ class DelayedServerInfoNotifier extends ServerInfoNotifier {
   DelayedServerInfoNotifier(super.serverInfoService);
 
   void enableSmartSearch() => state = state.copyWith(serverFeatures: state.serverFeatures.copyWith(smartSearch: true));
+}
+
+class _ModelFile extends ModelFileNotifier {
+  final ModelFileStatus _status;
+
+  _ModelFile(this._status);
+
+  @override
+  ModelFileStatus build() => _status;
 }
 
 void main() {
@@ -95,5 +106,43 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.widgetWithText(ListTile, 'Ada'), findsNothing);
+  });
+
+  group('while the model file is not in place', () {
+    Future<void> pumpWith(WidgetTester tester, ModelFileStatus status) =>
+        pumpSearchPage(tester, overrides: [modelFileProvider.overrideWith(() => _ModelFile(status))]);
+
+    testWidgets('says how much of what search needs has arrived, while it is fetched', (tester) async {
+      await pumpWith(tester, const ModelFileStatus(ModelFileStep.fetching, percent: 42));
+
+      expect(
+        find.text('Search is getting ready: 42% of what it needs has arrived. You can keep using the app.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('says search is getting ready before the size of what it needs is known', (tester) async {
+      await pumpWith(tester, const ModelFileStatus(ModelFileStep.fetching));
+
+      expect(find.text('Search is getting ready. You can keep using the app.'), findsOneWidget);
+    });
+
+    testWidgets('says search will be ready once the server is reached, while it cannot be', (tester) async {
+      await pumpWith(tester, const ModelFileStatus(ModelFileStep.waiting));
+
+      expect(
+        find.text(
+          "Search isn't ready yet. It needs a file from your server and will fetch it by itself once it can reach the server.",
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('says nothing once the file is in place', (tester) async {
+      await pumpWith(tester, const ModelFileStatus(ModelFileStep.ready));
+
+      expect(find.textContaining('Search is'), findsNothing);
+      expect(find.textContaining("Search isn't"), findsNothing);
+    });
   });
 }

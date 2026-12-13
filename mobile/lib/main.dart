@@ -26,6 +26,7 @@ import 'package:immich_mobile/platform/native_sync_api.g.dart';
 import 'package:immich_mobile/platform/permission_api.g.dart';
 import 'package:immich_mobile/providers/app_life_cycle.provider.dart';
 import 'package:immich_mobile/providers/asset_viewer/share_intent_upload.provider.dart';
+import 'package:immich_mobile/providers/infrastructure/model_file.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/platform.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/search.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
@@ -255,12 +256,13 @@ class ImmichAppState extends ConsumerState<ImmichApp> with WidgetsBindingObserve
                 StaticTranslations.instance.backup_background_service_default_notification,
               ),
         );
+        unawaited(ref.read(modelFileProvider.notifier).bring());
       }
+      unawaited(scoreSearchesIfAsked(() => ref.read(searchServiceProvider)));
     });
 
     ref.read(viewIntentHandlerProvider).init();
     ref.read(shareIntentUploadProvider.notifier).init();
-    unawaited(scoreSearchesIfAsked(() => ref.read(searchServiceProvider)));
   }
 
   @override

@@ -10,6 +10,7 @@ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/person.model.dart';
 import 'package:immich_mobile/domain/models/tag.model.dart';
 import 'package:immich_mobile/domain/models/timeline.model.dart';
+import 'package:immich_mobile/domain/services/model_file.service.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
@@ -19,6 +20,7 @@ import 'package:immich_mobile/presentation/widgets/bottom_sheet/general_bottom_s
 import 'package:immich_mobile/presentation/widgets/images/remote_image_provider.dart';
 import 'package:immich_mobile/presentation/widgets/search/quick_date_picker.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/timeline.widget.dart';
+import 'package:immich_mobile/providers/infrastructure/model_file.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/search/search_input_focus.provider.dart';
 import 'package:immich_mobile/routing/router.dart';
@@ -707,12 +709,46 @@ class SearchPage extends HookConsumerWidget {
               ),
             ),
           ),
+          const _ModelFileMessage(),
           _PeopleNamed(typed: textSearchController),
           if (filter.value.isEmpty)
             const _SearchSuggestions()
           else
             _SearchResultGrid(onScrollEnd: () => loadMoreSearchResults()),
         ],
+      ),
+    );
+  }
+}
+
+class _ModelFileMessage extends ConsumerWidget {
+  const _ModelFileMessage();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final status = ref.watch(modelFileProvider);
+    final percent = status.percent;
+    final message = switch (status.step) {
+      ModelFileStep.fetching when percent != null => context.t.search_model_file_fetching(percent: percent),
+      ModelFileStep.fetching => context.t.search_model_file_fetching_started,
+      ModelFileStep.waiting => context.t.search_model_file_waiting,
+      ModelFileStep.checking || ModelFileStep.ready => null,
+    };
+    if (message == null) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
+
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.downloading_rounded, color: context.colorScheme.primary),
+            const SizedBox(width: 12),
+            Expanded(child: Text(message, style: context.textTheme.bodyLarge)),
+          ],
+        ),
       ),
     );
   }
