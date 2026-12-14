@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/constants/locales.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/domain/models/combined_vector.model.dart';
 import 'package:immich_mobile/domain/models/exif.model.dart';
 import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
@@ -12,6 +13,8 @@ import 'package:immich_mobile/presentation/widgets/asset_viewer/asset_page.widge
 import 'package:immich_mobile/providers/asset_viewer/asset_viewer.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/asset_viewer/asset.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
+import 'package:immich_mobile/services/action.service.dart';
+import 'package:mocktail/mocktail.dart';
 
 import '../../../unit/factories/remote_asset_factory.dart';
 import '../../../unit/presentation/presentation_context.dart';
@@ -19,6 +22,10 @@ import '../../../unit/presentation/presentation_context.dart';
 const _screen = Size(400, 800);
 const _keyboardHeight = 300.0;
 const _lineCount = 15;
+const _keyboardTop = 500.0;
+const _button = 'Ask for a new caption';
+
+class _MockActionService extends Mock implements ActionService {}
 
 class _OneItemTimelineService extends TimelineService {
   final BaseAsset asset;
@@ -48,16 +55,19 @@ class _DetailsShownNotifier extends AssetViewerStateNotifier {
 
 void main() {
   late PresentationContext context;
+  late _MockActionService actionService;
+  final field = find.byType(EditableText);
 
   setUp(() async {
     context = await PresentationContext.create();
+    actionService = _MockActionService();
   });
 
   tearDown(() async {
     await context.dispose();
   });
 
-  testWidgets('a tap on the last line of a long caption shows the cursor above the keyboard', (tester) async {
+  Future<(BaseAsset, String)> pumpLongCaption(WidgetTester tester, {CaptionMark? mark}) async {
     tester.view.physicalSize = _screen;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -67,10 +77,11 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         ...context.overrides,
+        actionServiceProvider.overrideWithValue(actionService),
         timelineServiceProvider.overrideWithValue(_OneItemTimelineService(item)),
         assetViewerProvider.overrideWith(() => _DetailsShownNotifier(item)),
         assetExifProvider(item).overrideWith((ref) => Stream.value(ExifInfo(description: caption))),
-        captionMarkProvider(item.id).overrideWith((ref) => Stream.value(null)),
+        captionMarkProvider(item.id).overrideWith((ref) => Stream.value(mark)),
       ],
     );
     addTearDown(container.dispose);
@@ -99,17 +110,24 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 600));
     await tester.pump();
+    return (item, caption);
+  }
 
-    final field = find.byType(EditableText);
-    final keyboardTop = _screen.height - _keyboardHeight;
+  Future<void> tapLastLineAndRaiseKeyboard(WidgetTester tester) async {
     final lastLine = tester.getBottomLeft(field) + const Offset(24, -8);
-    expect(lastLine.dy, inInclusiveRange(keyboardTop, _screen.height));
+    expect(lastLine.dy, inInclusiveRange(_keyboardTop, _screen.height));
 
     await tester.tapAt(lastLine);
     await tester.pump();
     tester.view.viewInsets = const FakeViewPadding(bottom: _keyboardHeight);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
+  }
+
+  testWidgets('a tap on the last line of a long caption shows the cursor above the keyboard', (tester) async {
+    final (_, caption) = await pumpLongCaption(tester);
+
+    await tapLastLineAndRaiseKeyboard(tester);
 
     final selection = tester.widget<EditableText>(field).controller.selection;
     expect(selection.extentOffset, greaterThan(caption.lastIndexOf('\n')));
@@ -119,7 +137,30 @@ void main() {
       editable.getTransformTo(null),
       editable.getLocalRectForCaret(selection.extent),
     );
-    expect(cursor.bottom, lessThanOrEqualTo(keyboardTop));
+    expect(cursor.bottom, lessThanOrEqualTo(_keyboardTop));
     expect(cursor.top, greaterThanOrEqualTo(0));
+  });
+
+  testWidgets('the new-caption button dragged above the keyboard asks for a new caption when tapped', (tester) async {
+    final (item, _) = await pumpLongCaption(tester, mark: (edited: true, newCaptionRequested: false));
+    when(() => actionService.requestNewCaption(item.id)).thenAnswer((_) async {});
+    final button = find.text(_button);
+    final pageEnd = tester.getBottomLeft(button).dy;
+
+    await tapLastLineAndRaiseKeyboard(tester);
+    await tester.dragFrom(tester.getCenter(field), const Offset(0, -250));
+    await tester.pump(const Duration(milliseconds: 600));
+
+    expect(tester.getBottomLeft(button).dy, lessThanOrEqualTo(_keyboardTop));
+    expect(tester.getBottomLeft(button).dy, lessThan(pageEnd - _keyboardHeight / 2));
+
+    final finger = await tester.startGesture(tester.getCenter(button));
+    await tester.pump();
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pump(const Duration(milliseconds: 50));
+    await finger.up();
+    await tester.pump(const Duration(milliseconds: 600));
+
+    verify(() => actionService.requestNewCaption(item.id)).called(1);
   });
 }
