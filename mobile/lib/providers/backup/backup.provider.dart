@@ -152,6 +152,7 @@ class BackupNotifier extends StateNotifier<BackupState> {
         onSuccess: _handleForegroundBackupSuccess,
         onError: _handleForegroundBackupError,
         onICloudProgress: _handleICloudProgress,
+        onStoppedForWifi: _handleForegroundBackupStoppedForWifi,
       ),
     );
   }
@@ -254,6 +255,11 @@ class BackupNotifier extends StateNotifier<BackupState> {
     }
 
     _uploadSpeedManager.removeTask(localAssetId);
+  }
+
+  void _handleForegroundBackupStoppedForWifi(String localAssetId) {
+    _uploadSpeedManager.removeTask(localAssetId);
+    _removeUploadItem(localAssetId);
   }
 
   Future<void> startBackupWithURLSession(String userId, Future<bool> remoteSync) async {

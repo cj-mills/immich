@@ -128,4 +128,28 @@ void main() {
       onSuccess('asset-1', 'remote-1');
     });
   });
+
+  group('a video stopped because the network became metered', () {
+    test('leaves the upload list with no error and no change to the counts', () async {
+      mockCounts(total: 3, remainder: 2);
+      late UploadCallbacks callbacks;
+      when(() => foregroundUploadService.uploadCandidates(any(), any(), callbacks: any(named: 'callbacks'))).thenAnswer(
+        (invocation) async {
+          callbacks = invocation.namedArguments[#callbacks] as UploadCallbacks;
+        },
+      );
+      await notifier.startForegroundBackup('user-1');
+
+      callbacks.onProgress!('video-1', 'video-1.mp4', 10, 100);
+      callbacks.onProgress!('photo-1', 'photo-1.jpg', 10, 100);
+      expect(notifier.state.uploadItems.keys, ['video-1', 'photo-1']);
+
+      callbacks.onStoppedForWifi!('video-1');
+
+      expect(notifier.state.uploadItems.keys, ['photo-1']);
+      expect(notifier.state.errorCount, 0);
+      expect(notifier.state.remainderCount, 2);
+      expect(notifier.state.backupCount, 1);
+    });
+  });
 }

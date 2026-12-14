@@ -33,8 +33,9 @@ class UploadCallbacks {
   final void Function(String localId, String remoteId)? onSuccess;
   final void Function(String id, String errorMessage)? onError;
   final void Function(String id, double progress)? onICloudProgress;
+  final void Function(String id)? onStoppedForWifi;
 
-  const UploadCallbacks({this.onProgress, this.onSuccess, this.onError, this.onICloudProgress});
+  const UploadCallbacks({this.onProgress, this.onSuccess, this.onError, this.onICloudProgress, this.onStoppedForWifi});
 }
 
 final foregroundUploadServiceProvider = Provider((ref) {
@@ -72,6 +73,9 @@ class ForegroundUploadService {
   final AssetService _assetService;
   final Logger _logger = Logger('ForegroundUploadService');
 
+  static const wifiCheckInterval = Duration(seconds: 5);
+  static const meteredReadingsToStop = 3;
+
   bool shouldAbortUpload = false;
 
   Future<({int total, int remainder, int processing})> getBackupCounts(String userId) {
@@ -94,30 +98,37 @@ class ForegroundUploadService {
       return;
     }
 
-    final networkCapabilities = await _connectivityApi.getCapabilities();
-    final hasWifi = networkCapabilities.isUnmetered;
-    _logger.info('Network capabilities: $networkCapabilities, hasWifi/isUnmetered: $hasWifi');
-
     if (useSequentialUpload) {
-      await _uploadSequentially(items: candidates, cancelToken: cancelToken, hasWifi: hasWifi, callbacks: callbacks);
+      await _uploadSequentially(items: candidates, cancelToken: cancelToken, callbacks: callbacks);
     } else {
       await _executeWithWorkerPool<LocalAsset>(
         items: candidates,
         cancelToken: cancelToken,
-        shouldSkip: (asset) {
-          final requireWifi = _shouldRequireWiFi(asset);
-          return requireWifi && !hasWifi;
-        },
-        processItem: (asset) => uploadSingleAsset(asset, cancelToken, callbacks: callbacks),
+        shouldSkip: _mustWaitForWifi,
+        processItem: (asset) =>
+            uploadSingleAsset(asset, cancelToken, callbacks: callbacks, holdToWifi: _shouldRequireWiFi(asset)),
       );
     }
+  }
+
+  Future<bool> _mustWaitForWifi(LocalAsset asset) async {
+    if (!_shouldRequireWiFi(asset)) {
+      return false;
+    }
+    final networkCapabilities = await _connectivityApi.getCapabilities();
+    if (networkCapabilities.isUnmetered) {
+      return false;
+    }
+    _logger.info(
+      'Skipping upload for ${asset.id} because it requires WiFi, network capabilities: $networkCapabilities',
+    );
+    return true;
   }
 
   /// Sequential upload - used for background isolate where concurrent HTTP clients may cause issues
   Future<void> _uploadSequentially({
     required List<LocalAsset> items,
     required Completer<void> cancelToken,
-    required bool hasWifi,
     required UploadCallbacks callbacks,
   }) async {
     await _storageRepository.clearCache();
@@ -128,13 +139,11 @@ class ForegroundUploadService {
         break;
       }
 
-      final requireWifi = _shouldRequireWiFi(asset);
-      if (requireWifi && !hasWifi) {
-        _logger.warning('Skipping upload for ${asset.id} because it requires WiFi');
+      if (await _mustWaitForWifi(asset)) {
         continue;
       }
 
-      await uploadSingleAsset(asset, cancelToken, callbacks: callbacks);
+      await uploadSingleAsset(asset, cancelToken, callbacks: callbacks, holdToWifi: _shouldRequireWiFi(asset));
     }
   }
 
@@ -204,7 +213,7 @@ class ForegroundUploadService {
     required List<T> items,
     required Completer<void>? cancelToken,
     required Future<void> Function(T item) processItem,
-    bool Function(T item)? shouldSkip,
+    Future<bool> Function(T item)? shouldSkip,
     int concurrentWorkers = 3,
   }) async {
     await _storageRepository.clearCache();
@@ -226,7 +235,7 @@ class ForegroundUploadService {
 
         final item = items[index];
 
-        if (shouldSkip?.call(item) ?? false) {
+        if (await shouldSkip?.call(item) ?? false) {
           continue;
         }
 
@@ -247,7 +256,10 @@ class ForegroundUploadService {
     LocalAsset asset,
     Completer<void>? cancelToken, {
     required UploadCallbacks callbacks,
+    bool holdToWifi = false,
   }) async {
+    final wifiHold = holdToWifi ? _WifiHold(_connectivityApi, cancelToken, _logger) : null;
+    final uploadToken = wifiHold?.token ?? cancelToken;
     final t = StaticTranslations.instance;
     final assetNotFoundOnDevice = CurrentPlatform.isAndroid
         ? t.asset_not_found_on_device_android
@@ -345,7 +357,7 @@ class ForegroundUploadService {
           originalFileName: livePhotoTitle,
           // Visibility hidden on upload to prevent the server from running regular jobs on the live photo asset
           fields: {...fields, 'visibility': AssetVisibility.hidden.toString()},
-          cancelToken: cancelToken,
+          cancelToken: uploadToken,
           onProgress: onProgress != null
               ? (bytes, totalBytes) => onProgress(asset.localId!, livePhotoTitle, bytes, totalBytes)
               : null,
@@ -382,7 +394,7 @@ class ForegroundUploadService {
         file: file,
         originalFileName: originalFileName,
         fields: fields,
-        cancelToken: cancelToken,
+        cancelToken: uploadToken,
         onProgress: onProgress != null
             ? (bytes, totalBytes) => onProgress(asset.localId!, originalFileName, bytes, totalBytes)
             : null,
@@ -391,6 +403,9 @@ class ForegroundUploadService {
 
       if (result.isSuccess && result.remoteAssetId != null) {
         await _handleUploadSuccess(asset, result.remoteAssetId!, callbacks);
+      } else if (result.isCancelled && (wifiHold?.stopped ?? false)) {
+        _logger.info("Stopped the upload of ${asset.localId} because the network became metered");
+        callbacks.onStoppedForWifi?.call(asset.localId!);
       } else if (result.isCancelled) {
         shouldAbortUpload = true;
       } else if (result.errorMessage != null) {
@@ -410,6 +425,7 @@ class ForegroundUploadService {
       _logger.severe(() => "Error backup asset: $error", stackTrace);
       callbacks.onError?.call(asset.localId!, error.toString());
     } finally {
+      wifiHold?.release();
       if (Platform.isIOS) {
         try {
           await file?.delete();
@@ -475,5 +491,47 @@ class ForegroundUploadService {
       return false;
     }
     return true;
+  }
+}
+
+class _WifiHold {
+  _WifiHold(this._connectivityApi, Completer<void>? runToken, this._logger) {
+    unawaited(runToken?.future.then((_) => _complete()));
+    _timer = Timer.periodic(ForegroundUploadService.wifiCheckInterval, (_) => _read());
+  }
+
+  final ConnectivityApi _connectivityApi;
+  final Logger _logger;
+  final Completer<void> token = Completer<void>();
+  late final Timer _timer;
+  int _meteredReadings = 0;
+  bool _reading = false;
+  bool stopped = false;
+
+  void release() => _timer.cancel();
+
+  Future<void> _read() async {
+    if (_reading || token.isCompleted) {
+      return;
+    }
+    _reading = true;
+    try {
+      final networkCapabilities = await _connectivityApi.getCapabilities();
+      _meteredReadings = networkCapabilities.isUnmetered ? 0 : _meteredReadings + 1;
+    } catch (error) {
+      _logger.warning("Failed to read the network during an upload: $error");
+    } finally {
+      _reading = false;
+    }
+    if (_meteredReadings >= ForegroundUploadService.meteredReadingsToStop && _timer.isActive && !token.isCompleted) {
+      stopped = true;
+      token.complete();
+    }
+  }
+
+  void _complete() {
+    if (!token.isCompleted) {
+      token.complete();
+    }
   }
 }
