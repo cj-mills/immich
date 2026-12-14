@@ -273,6 +273,8 @@ void main() {
     late List<String> succeeded;
     late List<String> failed;
     late List<String> stoppedForWifi;
+    late List<String> progressed;
+    late Map<String, void Function(int, int)> sendProgress;
     late UploadCallbacks callbacks;
 
     LocalAsset video(String id) => LocalAsset(
@@ -311,7 +313,10 @@ void main() {
       succeeded = [];
       failed = [];
       stoppedForWifi = [];
+      progressed = [];
+      sendProgress = {};
       callbacks = UploadCallbacks(
+        onProgress: (localId, _, _, _) => progressed.add(localId),
         onSuccess: (localId, _) => succeeded.add(localId),
         onError: (localId, _) => failed.add(localId),
         onStoppedForWifi: stoppedForWifi.add,
@@ -334,6 +339,7 @@ void main() {
         final localId = (invocation.namedArguments[#fields] as Map<String, String>)['deviceAssetId']!;
         final cancelToken = invocation.namedArguments[#cancelToken] as Completer<void>?;
         started.add(localId);
+        sendProgress[localId] = invocation.namedArguments[#onProgress] as void Function(int, int);
         if (!(invocation.namedArguments[#originalFileName] as String).endsWith('.mp4')) {
           return Future.value(UploadResult.success(remoteAssetId: 'remote-$localId'));
         }
@@ -481,6 +487,22 @@ void main() {
         expect(succeeded, ['video-1', 'photo-1']);
         expect(stoppedForWifi, isEmpty);
         expect(failed, isEmpty);
+      });
+    });
+
+    test('a stopped video reports no progress from a part of it sent after the stop', () {
+      fakeAsync((async) {
+        candidates([video('video-1')]);
+        start(async, Completer<void>(), sequential: false);
+        sendProgress['video-1']!(10, 100);
+        expect(progressed, ['video-1']);
+
+        unmetered = false;
+        async.elapse(const Duration(seconds: 15));
+        expect(stoppedForWifi, ['video-1']);
+
+        sendProgress['video-1']!(20, 100);
+        expect(progressed, ['video-1']);
       });
     });
 

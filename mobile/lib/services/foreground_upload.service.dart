@@ -119,8 +119,8 @@ class ForegroundUploadService {
     if (networkCapabilities.isUnmetered) {
       return false;
     }
-    _logger.info(
-      'Skipping upload for ${asset.id} because it requires WiFi, network capabilities: $networkCapabilities',
+    _logger.warning(
+      "Skipping upload for ${asset.id} because it requires WiFi, network capabilities: $networkCapabilities",
     );
     return true;
   }
@@ -260,6 +260,14 @@ class ForegroundUploadService {
   }) async {
     final wifiHold = holdToWifi ? _WifiHold(_connectivityApi, cancelToken, _logger) : null;
     final uploadToken = wifiHold?.token ?? cancelToken;
+    final reportProgress = callbacks.onProgress;
+    final onProgress = reportProgress == null
+        ? null
+        : (String id, String filename, int bytes, int totalBytes) {
+            if (wifiHold == null || !wifiHold.stopped) {
+              reportProgress(id, filename, bytes, totalBytes);
+            }
+          };
     final t = StaticTranslations.instance;
     final assetNotFoundOnDevice = CurrentPlatform.isAndroid
         ? t.asset_not_found_on_device_android
@@ -351,7 +359,6 @@ class ForegroundUploadService {
       if (entity.isLivePhoto && livePhotoFile != null) {
         final livePhotoTitle = p.setExtension(originalFileName, p.extension(livePhotoFile.path));
 
-        final onProgress = callbacks.onProgress;
         final livePhotoResult = await _uploadRepository.uploadFile(
           file: livePhotoFile,
           originalFileName: livePhotoTitle,
@@ -389,7 +396,6 @@ class ForegroundUploadService {
         ]);
       }
 
-      final onProgress = callbacks.onProgress;
       final result = await _uploadRepository.uploadFile(
         file: file,
         originalFileName: originalFileName,
