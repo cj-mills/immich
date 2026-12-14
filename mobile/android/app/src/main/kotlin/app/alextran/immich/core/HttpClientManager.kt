@@ -37,6 +37,7 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 import java.net.Authenticator
 import java.net.CookieHandler
+import java.net.InetAddress
 import java.net.PasswordAuthentication
 import java.net.Socket
 import java.net.URI
@@ -47,6 +48,7 @@ import java.security.cert.X509Certificate
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
@@ -58,6 +60,7 @@ private const val CERT_ALIAS = "client_cert"
 private const val PREFS_NAME = "immich.ssl"
 private const val PREFS_CERT_ALIAS = "immich.client_cert"
 private const val PREFS_HEADERS = "immich.request_headers"
+private const val SEND_BUFFER_BYTES = 256 * 1024
 private const val PREFS_SERVER_URLS = "immich.server_urls"
 private const val PREFS_COOKIES = "immich.cookies"
 private const val COOKIE_EXPIRY_DAYS = 400L
@@ -373,10 +376,29 @@ object HttpClientManager {
         it.proceed(builder.build())
       }
       .connectionPool(connectionPool)
+      .socketFactory(CappedSendBufferSocketFactory())
       .dispatcher(Dispatcher().apply { maxRequestsPerHost = MAX_REQUESTS_PER_HOST })
       .cache(Cache(cacheDir.apply { mkdirs() }, CACHE_SIZE_BYTES))
       .sslSocketFactory(sslContext.socketFactory, trustManager)
       .build()
+  }
+
+  private class CappedSendBufferSocketFactory : SocketFactory() {
+    private val delegate = getDefault()
+
+    private fun capped(socket: Socket): Socket = socket.apply { sendBufferSize = SEND_BUFFER_BYTES }
+
+    override fun createSocket(): Socket = capped(delegate.createSocket())
+
+    override fun createSocket(host: String, port: Int): Socket = capped(delegate.createSocket(host, port))
+
+    override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+      capped(delegate.createSocket(host, port, localHost, localPort))
+
+    override fun createSocket(host: InetAddress, port: Int): Socket = capped(delegate.createSocket(host, port))
+
+    override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+      capped(delegate.createSocket(address, port, localAddress, localPort))
   }
 
   /**
