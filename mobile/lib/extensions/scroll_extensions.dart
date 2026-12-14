@@ -43,8 +43,12 @@ class SnapScrollController extends ScrollController {
 
 class SnapScrollPosition extends ScrollPositionWithSingleContext {
   double snapOffset;
+  bool revealsFocusedChild = false;
 
   SnapScrollPosition({required super.physics, required super.context, super.oldPosition, this.snapOffset = 0.0});
+
+  @override
+  bool get allowImplicitScrolling => revealsFocusedChild;
 
   @override
   bool get shouldIgnorePointer => false;

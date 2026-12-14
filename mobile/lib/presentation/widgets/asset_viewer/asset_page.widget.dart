@@ -469,66 +469,72 @@ class _AssetPageState extends ConsumerState<AssetPage> {
 
     _snapOffset = detailsOffset - snapTarget;
 
+    final keyboardHeight = MediaQuery.viewInsetsOf(context).bottom;
+
     if (_scrollController.hasClients) {
       _scrollController.snapPosition.snapOffset = _snapOffset;
+      _scrollController.snapPosition.revealsFocusedChild = keyboardHeight > 0;
     }
 
     final viewIntentFilePath = timelineOrigin == TimelineOrigin.deepLink ? ref.watch(viewIntentFilePathProvider) : null;
 
     return Stack(
       children: [
-        SingleChildScrollView(
-          controller: _scrollController,
-          physics: const SnapScrollPhysics(),
-          child: ColoredBox(
-            color: _showingDetails ? Colors.black : Colors.transparent,
-            child: Stack(
-              children: [
-                SizedBox(
-                  width: viewportWidth,
-                  height: viewportHeight,
-                  child: _buildPhotoView(
-                    asset: displayAsset,
-                    heroAttributes: isCurrent
-                        ? PhotoViewHeroAttributes(tag: '${asset.heroTag}_${widget.heroOffset}')
-                        : null,
-                    isCurrent: isCurrent,
-                    isPlayingMotionVideo: isPlayingMotionVideo,
-                    localFilePath: viewIntentFilePath,
-                    remoteThumbnailSize: thumbnailSize,
-                  ),
-                ),
-                if (showingOcr && displayAsset.width != null && displayAsset.height != null)
-                  Positioned.fill(
-                    child: OcrOverlay(
+        Padding(
+          padding: EdgeInsets.only(bottom: keyboardHeight),
+          child: SingleChildScrollView(
+            controller: _scrollController,
+            physics: const SnapScrollPhysics(),
+            child: ColoredBox(
+              color: _showingDetails ? Colors.black : Colors.transparent,
+              child: Stack(
+                children: [
+                  SizedBox(
+                    width: viewportWidth,
+                    height: viewportHeight,
+                    child: _buildPhotoView(
                       asset: displayAsset,
-                      imageSize: Size(displayAsset.width!.toDouble(), displayAsset.height!.toDouble()),
-                      viewportSize: Size(viewportWidth, viewportHeight),
-                      controller: _viewController,
+                      heroAttributes: isCurrent
+                          ? PhotoViewHeroAttributes(tag: '${asset.heroTag}_${widget.heroOffset}')
+                          : null,
+                      isCurrent: isCurrent,
+                      isPlayingMotionVideo: isPlayingMotionVideo,
+                      localFilePath: viewIntentFilePath,
+                      remoteThumbnailSize: thumbnailSize,
                     ),
                   ),
-                IgnorePointer(
-                  ignoring: !_showingDetails,
-                  child: Column(
-                    children: [
-                      SizedBox(height: detailsOffset),
-                      GestureDetector(
-                        onVerticalDragStart: _beginDrag,
-                        onVerticalDragUpdate: _updateDrag,
-                        onVerticalDragEnd: _endDrag,
-                        onVerticalDragCancel: _onDragCancel,
-                        child: AnimatedOpacity(
-                          opacity: _showingDetails ? 1.0 : 0.0,
-                          duration: Durations.short2,
-                          child: _showingDetails
-                              ? AssetDetails(asset: displayAsset, minHeight: viewportHeight - snapTarget)
-                              : SizedBox(height: viewportHeight - snapTarget),
-                        ),
+                  if (showingOcr && displayAsset.width != null && displayAsset.height != null)
+                    Positioned.fill(
+                      child: OcrOverlay(
+                        asset: displayAsset,
+                        imageSize: Size(displayAsset.width!.toDouble(), displayAsset.height!.toDouble()),
+                        viewportSize: Size(viewportWidth, viewportHeight),
+                        controller: _viewController,
                       ),
-                    ],
+                    ),
+                  IgnorePointer(
+                    ignoring: !_showingDetails,
+                    child: Column(
+                      children: [
+                        SizedBox(height: detailsOffset),
+                        GestureDetector(
+                          onVerticalDragStart: _beginDrag,
+                          onVerticalDragUpdate: _updateDrag,
+                          onVerticalDragEnd: _endDrag,
+                          onVerticalDragCancel: _onDragCancel,
+                          child: AnimatedOpacity(
+                            opacity: _showingDetails ? 1.0 : 0.0,
+                            duration: Durations.short2,
+                            child: _showingDetails
+                                ? AssetDetails(asset: displayAsset, minHeight: viewportHeight - snapTarget)
+                                : SizedBox(height: viewportHeight - snapTarget),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
