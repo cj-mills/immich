@@ -9,13 +9,16 @@ final editedCaptionFollowerProvider = Provider<EditedCaptionFollower>((ref) {
   final follower = EditedCaptionFollower(
     askForChanges: () => ref.read(backgroundSyncProvider).syncRemote(),
     held: (assetId) => ref.read(driftProvider).vectorStoreRepository.get(assetId),
-    mayAsk: () {
+    isInFront: () {
       final appState = ref.read(appStateProvider);
-      return ref.read(authProvider).isAuthenticated &&
-          appState != AppLifeCycleEnum.paused &&
-          appState != AppLifeCycleEnum.detached;
+      return appState != AppLifeCycleEnum.paused && appState != AppLifeCycleEnum.detached;
     },
   );
+  ref.listen(authProvider.select((auth) => auth.isAuthenticated), (_, isAuthenticated) {
+    if (!isAuthenticated) {
+      follower.forget();
+    }
+  });
   ref.onDispose(follower.dispose);
   return follower;
 });

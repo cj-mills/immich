@@ -8,81 +8,108 @@ import 'package:logging/logging.dart';
 class EditedCaptionFollower {
   final Future<bool> Function() _askForChanges;
   final Future<CombinedVector?> Function(String assetId) _held;
-  final bool Function() _mayAsk;
+  final bool Function() _isInFront;
+  final DateTime Function() _now;
   final Duration _interval;
   final Duration _limit;
 
   final _waiting = <String, _Waiting>{};
   final _log = Logger('EditedCaptionFollower');
   Timer? _nextAsk;
+  bool _isPaused = false;
 
   /// Asks through [askForChanges] and reads the combined vector the phone holds for an item
-  /// through [held]. Asks every [interval] for as long as [mayAsk] says so, and for one edit no
-  /// longer than [limit].
+  /// through [held]. Asks every [interval] while [isInFront] says the app is in front, and for
+  /// one edit no longer than [limit] from its save, by the time [now] gives.
   EditedCaptionFollower({
     required this._askForChanges,
     required this._held,
-    required this._mayAsk,
+    required this._isInFront,
+    this._now = DateTime.now,
     this._interval = const Duration(seconds: 15),
     this._limit = const Duration(minutes: 5),
   });
 
   /// Saves the caption of the item [assetId] with [save] and gives its answer. After a save that
   /// answers true, asks for changes at every interval until the item's combined vector is one
-  /// made from an edited caption and is not the one held before the save. Gives up at the limit,
-  /// and for every item as soon as it may no longer ask.
+  /// made from an edited caption and is not the one held before the save. Asks nothing while the
+  /// app is away from the front, carries on when it is back, and gives up at the limit.
   Future<bool> follow(String assetId, Future<bool> Function() save) async {
     final heldAtSave = (await _read(assetId)).vector;
     if (!await save()) {
       return false;
     }
 
-    _waiting.remove(assetId)?.limit.cancel();
-    _waiting[assetId] = (heldAtSave: heldAtSave, limit: Timer(_limit, () => _giveUp(assetId)));
+    _waiting[assetId] = (heldAtSave: heldAtSave, until: _now().add(_limit));
     _log.info('Asking for the combined vector of the edited caption of $assetId');
     _nextAsk ??= Timer(_interval, _ask);
     return true;
   }
 
+  /// Drops every edit it is asking for, as at a sign-out.
+  void forget() {
+    if (_waiting.isNotEmpty) {
+      _log.info('Dropped the ${_waiting.length} edited captions it was asking for');
+    }
+    _clear();
+  }
+
   /// Stops asking.
-  void dispose() {
+  void dispose() => _clear();
+
+  void _clear() {
     _nextAsk?.cancel();
     _nextAsk = null;
-    for (final waiting in _waiting.values) {
-      waiting.limit.cancel();
-    }
+    _isPaused = false;
     _waiting.clear();
   }
 
   Future<void> _ask() async {
-    if (!_mayAsk()) {
-      _log.info('Stopped asking for ${_waiting.length} edited captions: the app may no longer ask');
-      dispose();
-      return;
+    _giveUpPastLimit();
+    if (_waiting.isNotEmpty) {
+      if (_isInFront()) {
+        if (_isPaused) {
+          _isPaused = false;
+          _log.info('Carried on asking for ${_waiting.length} edited captions: the app is back in front');
+        }
+        await _askForChanges();
+        await _dropArrived();
+        _giveUpPastLimit();
+      } else if (!_isPaused) {
+        _isPaused = true;
+        _log.info('Paused asking for ${_waiting.length} edited captions: the app is away from the front');
+      }
     }
 
-    await _askForChanges();
+    _nextAsk?.cancel();
+    if (_waiting.isEmpty) {
+      _nextAsk = null;
+      _isPaused = false;
+    } else {
+      _nextAsk = Timer(_interval, _ask);
+    }
+  }
 
+  Future<void> _dropArrived() async {
     for (final assetId in _waiting.keys.toList()) {
       final read = await _read(assetId);
       final waiting = _waiting[assetId];
       if (read.isRead && waiting != null && _isForEdit(read.vector, heldAtSave: waiting.heldAtSave)) {
         _log.info('The combined vector of the edited caption of $assetId has arrived');
-        waiting.limit.cancel();
         _waiting.remove(assetId);
       }
     }
-
-    _nextAsk = _waiting.isEmpty ? null : Timer(_interval, _ask);
   }
 
-  void _giveUp(String assetId) {
-    _log.info('Gave up asking for the combined vector of the edited caption of $assetId');
-    _waiting.remove(assetId);
-    if (_waiting.isEmpty && _nextAsk?.isActive == true) {
-      _nextAsk?.cancel();
-      _nextAsk = null;
-    }
+  void _giveUpPastLimit() {
+    final now = _now();
+    _waiting.removeWhere((assetId, waiting) {
+      final isPast = !now.isBefore(waiting.until);
+      if (isPast) {
+        _log.info('Gave up asking for the combined vector of the edited caption of $assetId');
+      }
+      return isPast;
+    });
   }
 
   Future<({bool isRead, CombinedVector? vector})> _read(String assetId) async {
@@ -95,7 +122,7 @@ class EditedCaptionFollower {
   }
 }
 
-typedef _Waiting = ({CombinedVector? heldAtSave, Timer limit});
+typedef _Waiting = ({CombinedVector? heldAtSave, DateTime until});
 
 bool _isForEdit(CombinedVector? held, {required CombinedVector? heldAtSave}) {
   if (held == null || !held.edited) {
