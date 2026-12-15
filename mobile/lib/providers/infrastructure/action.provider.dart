@@ -10,6 +10,7 @@ import 'package:immich_mobile/domain/services/remote_album.service.dart';
 import 'package:immich_mobile/providers/asset_viewer/asset_viewer.provider.dart';
 import 'package:immich_mobile/providers/backup/asset_upload_progress.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/album.provider.dart';
+import 'package:immich_mobile/providers/infrastructure/edited_caption_follower.provider.dart';
 import 'package:immich_mobile/providers/timeline/multiselect.provider.dart';
 import 'package:immich_mobile/services/action.service.dart';
 import 'package:immich_mobile/services/foreground_upload.service.dart';
@@ -142,7 +143,9 @@ class ActionNotifier extends Notifier<void> {
     }
 
     try {
-      final isUpdated = await _service.updateDescription(ids.first, description);
+      final isUpdated = await ref
+          .read(editedCaptionFollowerProvider)
+          .follow(ids.first, () => _service.updateDescription(ids.first, description));
       return ActionResult(count: 1, success: isUpdated);
     } catch (error, stack) {
       _logger.severe('Failed to update description for asset', error, stack);
