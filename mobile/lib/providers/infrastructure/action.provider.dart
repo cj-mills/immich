@@ -14,6 +14,7 @@ import 'package:immich_mobile/providers/infrastructure/edited_caption_follower.p
 import 'package:immich_mobile/providers/timeline/multiselect.provider.dart';
 import 'package:immich_mobile/services/action.service.dart';
 import 'package:immich_mobile/services/foreground_upload.service.dart';
+import 'package:immich_mobile/utils/unreachable.dart';
 import 'package:logging/logging.dart';
 
 final actionProvider = NotifierProvider<ActionNotifier, void>(ActionNotifier.new, dependencies: [multiSelectProvider]);
@@ -24,6 +25,7 @@ class ActionResult {
   final String? error;
   final List<String> remoteAssetIds;
   final int failedCount;
+  final bool unreachable;
 
   const ActionResult({
     required this.count,
@@ -31,6 +33,7 @@ class ActionResult {
     this.error,
     this.remoteAssetIds = const [],
     this.failedCount = 0,
+    this.unreachable = false,
   });
 
   @override
@@ -149,7 +152,7 @@ class ActionNotifier extends Notifier<void> {
       return ActionResult(count: 1, success: isUpdated);
     } catch (error, stack) {
       _logger.severe('Failed to update description for asset', error, stack);
-      return ActionResult(count: 1, success: false, error: error.toString());
+      return ActionResult(count: 1, success: false, error: error.toString(), unreachable: isUnreachable(error));
     }
   }
 

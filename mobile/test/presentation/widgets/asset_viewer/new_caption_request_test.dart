@@ -1,13 +1,16 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:immich_mobile/domain/models/combined_vector.model.dart';
 import 'package:immich_mobile/presentation/widgets/asset_viewer/asset_details/new_caption_request.widget.dart';
 import 'package:immich_mobile/providers/infrastructure/asset_viewer/asset.provider.dart';
 import 'package:immich_mobile/services/action.service.dart';
 import 'package:immich_ui/immich_ui.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:openapi/api.dart';
 
 import '../../../unit/factories/remote_asset_factory.dart';
 import '../../../widget_tester_extensions.dart';
@@ -16,6 +19,14 @@ class MockActionService extends Mock implements ActionService {}
 
 const _button = 'Ask for a new caption';
 const _message = 'A new caption is on its way';
+const _unreachableMessage = "Can't reach home right now";
+
+final _unreachable = ApiException.withInner(
+  HttpStatus.badRequest,
+  'HTTP connection failed: PUT /assets/metadata',
+  http.ClientException('Failed to connect'),
+  StackTrace.empty,
+);
 
 void main() {
   final item = RemoteAssetFactory.create();
@@ -109,7 +120,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.text(_button));
     await tester.tap(find.text(_button));
-    answer.completeError(Exception('unreachable'));
+    answer.completeError(Exception('failed'));
     await tester.pump();
     await tester.pump();
 
@@ -229,7 +240,7 @@ void main() {
     await tester.pump();
     shown.value = null;
     await tester.pump();
-    answer.completeError(Exception('unreachable'));
+    answer.completeError(Exception('failed'));
     await tester.pump();
     await tester.pump();
 
@@ -252,14 +263,33 @@ void main() {
     expect(find.text(_button), findsNothing);
   });
 
-  testWidgets('shows an error and keeps the button when the workstation cannot be asked', (tester) async {
-    when(() => actionService.requestNewCaption(item.id)).thenThrow(Exception('unreachable'));
+  testWidgets('says it cannot reach home, and keeps the button, when the workstation is unreachable', (tester) async {
+    when(() => actionService.requestNewCaption(item.id)).thenThrow(_unreachable);
+    await pump(tester, (edited: true, newCaptionRequested: false));
+
+    await tester.tap(find.text(_button));
+    await tester.pump();
+
+    expect(find.text(_unreachableMessage), findsOneWidget);
+    expect(find.text('Error occurred'), findsNothing);
+    expect(find.text(_button), findsOneWidget);
+    expect(find.text(_message), findsNothing);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+  });
+
+  testWidgets('shows the stock error, and keeps the button, when the workstation answers with an error', (
+    tester,
+  ) async {
+    when(
+      () => actionService.requestNewCaption(item.id),
+    ).thenThrow(ApiException(HttpStatus.internalServerError, '{"message":"Internal server error"}'));
     await pump(tester, (edited: true, newCaptionRequested: false));
 
     await tester.tap(find.text(_button));
     await tester.pump();
 
     expect(find.text('Error occurred'), findsOneWidget);
+    expect(find.text(_unreachableMessage), findsNothing);
     expect(find.text(_button), findsOneWidget);
     expect(find.text(_message), findsNothing);
     await tester.pumpAndSettle(const Duration(seconds: 5));

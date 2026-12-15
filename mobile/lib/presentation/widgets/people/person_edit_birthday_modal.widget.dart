@@ -8,6 +8,7 @@ import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/extensions/datetime_extensions.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/utils/debug_print.dart';
+import 'package:immich_mobile/utils/unreachable.dart';
 import 'package:immich_mobile/widgets/common/immich_toast.dart';
 import 'package:scroll_date_picker/scroll_date_picker.dart';
 
@@ -45,7 +46,7 @@ class _PersonBirthdayEditFormState extends ConsumerState<PersonBirthdayEditForm>
 
       ImmichToast.show(
         context: context,
-        msg: context.t.scaffold_body_error_occurred,
+        msg: isUnreachable(error) ? context.t.cant_reach_home : context.t.scaffold_body_error_occurred,
         gravity: ToastGravity.BOTTOM,
         toastType: ToastType.error,
       );

@@ -48,7 +48,7 @@ class _SheetAssetDescriptionState extends ConsumerState<SheetAssetDescription> {
 
       ImmichToast.show(
         context: context,
-        msg: context.t.exif_bottom_sheet_description_error,
+        msg: editAction.unreachable ? context.t.cant_reach_home : context.t.exif_bottom_sheet_description_error,
         toastType: ToastType.error,
       );
     }
