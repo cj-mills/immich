@@ -33,7 +33,7 @@ class _SheetAssetDescriptionState extends ConsumerState<SheetAssetDescription> {
   Future<void> saveDescription(String? previousDescription) async {
     final newDescription = _controller.text.trim();
 
-    if (newDescription == previousDescription) {
+    if (newDescription == (previousDescription ?? '')) {
       _descriptionFocus.unfocus();
       return;
     }
