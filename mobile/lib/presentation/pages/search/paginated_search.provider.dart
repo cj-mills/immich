@@ -50,6 +50,7 @@ class PaginatedSearchNotifier extends StateNotifier<SearchState> {
   StreamSubscription<Set<String>>? _deletedIdsSubscription;
   List<BaseAsset> _results = const [];
   int? _nextPage = 1;
+  int _timesCleared = 0;
 
   PaginatedSearchNotifier(this._searchService, this._remoteAssetRepository) : super(const SearchState());
 
@@ -62,9 +63,10 @@ class PaginatedSearchNotifier extends StateNotifier<SearchState> {
 
     state = SearchState(assets: state.assets, nextPage: state.nextPage, isLoading: true);
 
+    final timesCleared = _timesCleared;
     final result = await _searchService.search(filter, state.nextPage!);
 
-    if (!mounted) {
+    if (!mounted || timesCleared != _timesCleared) {
       return;
     }
 
@@ -81,6 +83,7 @@ class PaginatedSearchNotifier extends StateNotifier<SearchState> {
   void clear() {
     unawaited(_deletedIdsSubscription?.cancel());
     _deletedIdsSubscription = null;
+    _timesCleared++;
     _results = const [];
     _nextPage = 1;
     _emit(const {});

@@ -4,13 +4,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/person.model.dart';
 import 'package:immich_mobile/domain/services/model_file.service.dart';
+import 'package:immich_mobile/domain/services/search.service.dart';
+import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/platform/remote_image_api.g.dart';
 import 'package:immich_mobile/presentation/pages/search/paginated_search.provider.dart';
 import 'package:immich_mobile/presentation/pages/search/search.page.dart';
 import 'package:immich_mobile/providers/infrastructure/model_file.provider.dart';
 import 'package:immich_mobile/providers/server_info.provider.dart';
+import 'package:mocktail/mocktail.dart';
 
 import '../../unit/presentation/presentation_context.dart';
 
@@ -20,6 +24,8 @@ class DelayedServerInfoNotifier extends ServerInfoNotifier {
 
   void enableSmartSearch() => state = state.copyWith(serverFeatures: state.serverFeatures.copyWith(smartSearch: true));
 }
+
+class _MockSearchService extends Mock implements SearchService {}
 
 class _ModelFile extends ModelFileNotifier {
   final ModelFileStatus _status;
@@ -106,6 +112,43 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.widgetWithText(ListTile, 'Ada'), findsNothing);
+  });
+
+  testWidgets('runs a search entered again with the same text and filters', (tester) async {
+    registerFallbackValue(
+      const SearchFilter(
+        people: {},
+        location: SearchLocationFilter(),
+        camera: SearchCameraFilter(),
+        date: SearchDateFilter(),
+        rating: SearchRatingFilter(),
+        display: SearchDisplayFilters(isNotInAlbum: false, isArchive: false, isFavorite: false),
+        mediaType: AssetType.other,
+      ),
+    );
+    final searchService = _MockSearchService();
+    when(() => searchService.search(any(), any())).thenAnswer((_) async => null);
+    await pumpSearchPage(
+      tester,
+      overrides: [
+        peopleNamedProvider.overrideWith((ref, text) async => const []),
+        paginatedSearchProvider.overrideWith(
+          (ref) => PaginatedSearchNotifier(searchService, context.repository.remoteAsset.repo),
+        ),
+      ],
+    );
+
+    Future<void> enter(String text) async {
+      await tester.enterText(find.byKey(const Key('search_text_field')), text);
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+    }
+
+    await enter('a retirement party');
+    await enter('a retirement party');
+
+    final searched = verify(() => searchService.search(captureAny(), 1)).captured;
+    expect([for (final SearchFilter filter in searched) filter.context], ['a retirement party', 'a retirement party']);
   });
 
   group('while the model file is not in place', () {

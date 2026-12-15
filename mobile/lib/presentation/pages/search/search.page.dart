@@ -81,10 +81,6 @@ class SearchPage extends HookConsumerWidget {
     final userPreferences = ref.watch(Store.userMetadata.preferences()).valueOrNull;
 
     void search(SearchFilter f) {
-      if (f == filter.value) {
-        return;
-      }
-
       filter.value = f;
 
       ref.read(paginatedSearchProvider.notifier).clear();
